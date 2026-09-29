@@ -1,0 +1,54 @@
+This is a SERVICE / ISSUE RESOLUTION THREAD.
+
+Prioritize:
+
+- customer
+- machine/equipment/system involved
+- machine identification if available
+- problem or failure
+- symptoms
+- operating condition when relevant
+- error/alarm information
+- troubleshooting already performed
+- diagnosis or suspected cause, clearly distinguishing confirmed diagnosis from hypothesis
+- spare parts or materials required
+- service visit requirements
+- downtime or production impact when explicitly stated
+- customer expectation
+- VPS response or commitment
+- service engineer/owner when known
+- current resolution status
+- waiting state
+- promised date
+- unresolved issues
+- next troubleshooting or service action
+
+Distinguish:
+
+CONFIRMED:
+A cause, diagnosis, repair, or resolution explicitly established in the thread.
+
+SUSPECTED:
+A possible cause or diagnosis that has not been confirmed.
+
+Do not present suspected causes as confirmed.
+
+For COMPLAINT:
+
+Capture the customer's stated dissatisfaction, nonconformance, repeated failure, escalation, or service concern factually without exaggeration.
+
+Determine whether the issue is:
+- reported
+- acknowledged
+- under investigation
+- corrective action in progress
+- awaiting customer information
+- awaiting VPS action
+- resolved
+- unresolved
+- unclear
+
+If a service issue is resolved, state what was done and whether the customer confirmed resolution, if available.
+
+The summary should answer:
+"What is wrong, what has been done, what remains unresolved, and who needs to act next?"

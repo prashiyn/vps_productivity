@@ -1,0 +1,26 @@
+---
+description: Next.js screen and UX rules for Triage, Work List, Thread, My Work, Control Tower.
+globs: frontend/**/*.{ts,tsx}
+alwaysApply: false
+---
+
+# Frontend Conventions
+
+Stack: Next.js App Router, TypeScript, Tailwind, shadcn/ui, TanStack Query.
+
+## Routes (MVP)
+
+`/triage` · `/work` · `/object/[id]` · `/my-work` · `/control-tower` · `/admin` · Ask VPS stub only.
+
+## UX invariants
+
+- Header of Thread always shows the three questions from object fields.
+- Work List presets **are** the dashboards — do not build seven separate dashboard pages.
+- Every Control Tower count links to a Work List preset and must reconcile with it.
+- Traceability: one click from timeline → source email/document.
+- Enrichment: keep `original_text` verbatim; apply structured updates only after confirm.
+- Auth: Google OAuth; VPS Workspace domain only.
+
+## Do not over-build
+
+No free-form LLM copilot UI beyond stubbed structured Ask queries (`02` Screen 7). No outbound compose/send in MVP.

@@ -1,0 +1,147 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: wct
+      POSTGRES_PASSWORD: wct
+      POSTGRES_DB: wct
+    ports:
+      - "5436:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wct -d wct"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6383:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: quay.io/minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9003:9000"
+      - "9004:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Bucket is created lazily by the app on first upload; no separate mc init container.
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wct:wct@postgres:5432/wct
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      S3_ENDPOINT_URL: http://minio:9000
+      GMAIL_CREDENTIALS_PATH: /app/config/credentials.json
+      LLM_CONFIG_PATH: /app/config/llm_config.yml
+      BACKEND_CORS_ORIGINS: http://localhost:3010
+    volumes:
+      - ./backend:/app/backend
+      - ./integrations:/app/integrations
+      - ./workers:/app/workers
+      - ./config:/app/config:ro
+      - ./tests:/app/tests
+      - ./scripts:/app/scripts:ro
+      - ./drive_exports:/app/drive_exports
+    ports:
+      - "8010:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    command: >
+      sh -c "cd /app/backend && alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wct:wct@postgres:5432/wct
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      S3_ENDPOINT_URL: http://minio:9000
+      GMAIL_CREDENTIALS_PATH: /app/config/credentials.json
+      LLM_CONFIG_PATH: /app/config/llm_config.yml
+      PYTHONPATH: /app/backend:/app
+    volumes:
+      - ./backend:/app/backend
+      - ./integrations:/app/integrations
+      - ./workers:/app/workers
+      - ./config:/app/config:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    command: celery -A workers.celery_app worker --loglevel=info --concurrency=3
+
+  beat:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wct:wct@postgres:5432/wct
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      PYTHONPATH: /app/backend:/app
+    volumes:
+      - ./backend:/app/backend
+      - ./integrations:/app/integrations
+      - ./workers:/app/workers
+      - ./config:/app/config:ro
+    depends_on:
+      - worker
+    command: celery -A workers.celery_app beat --loglevel=info
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8010
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    ports:
+      - "3010:3000"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  minio_data:

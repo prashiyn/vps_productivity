@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!-- Flat control-tower mark for VPS WCT favicon -->
+  <rect width="32" height="32" rx="7" fill="#0f172a"/>
+  <path d="M16 4.5L22 9.5V12H10V9.5L16 4.5Z" fill="#38bdf8"/>
+  <rect x="13" y="12" width="6" height="12" rx="1" fill="#e2e8f0"/>
+  <rect x="14.5" y="14" width="3" height="2.5" rx="0.4" fill="#0f172a"/>
+  <rect x="11" y="24" width="10" height="2.5" rx="0.6" fill="#94a3b8"/>
+  <circle cx="16" cy="7.2" r="1.2" fill="#f8fafc"/>
+</svg>

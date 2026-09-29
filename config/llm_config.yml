@@ -1,0 +1,32 @@
+# Task → model routing for AIService (via LiteLLM).
+# API keys stay in .env — never put secrets here.
+# Supported providers (LiteLLM model id prefix):
+#   groq/...          → GROQ_API_KEY
+#   gemini/...        → GEMINI_API_KEY (or GOOGLE_API_KEY)
+#   anthropic/...     → ANTHROPIC_API_KEY
+#   openai/...        → OPENAI_API_KEY
+#
+# Groq free-tier examples (change anytime):
+#   groq/llama-3.1-8b-instant
+#   groq/llama-3.3-70b-versatile
+#   groq/openai/gpt-oss-120b
+#   groq/meta-llama/llama-4-scout-17b-16e-instruct
+
+tasks:
+  # Fast / cheap path for high-volume inbound classification
+  classify:
+    model: groq/qwen/qwen3.8-27b
+    temperature: 0
+  # Stronger model for structured field extraction
+  extract:
+    model: groq/openai/gpt-oss-120b
+    temperature: 0
+  summarize:
+    model: groq/openai/gpt-oss-120b
+    temperature: 0
+  parse_enrichment:
+    model: groq/openai/gpt-oss-120b
+    temperature: 0
+  extract_commitments:
+    model: groq/openai/gpt-oss-120b
+    temperature: 0

@@ -1,0 +1,51 @@
+This is a COMMERCIAL / CUSTOMER BUSINESS THREAD.
+
+Prioritize:
+
+- customer and organization
+- business opportunity
+- requested product/system/service
+- customer requirement
+- RFQ or inquiry status
+- technical requirements that materially affect the opportunity
+- estimated commercial value when explicitly available
+- quotation status
+- commercial discussions or negotiations
+- customer deadline
+- customer commitments
+- VPS commitments
+- missing information required to proceed
+- current owner when explicitly known
+- blocker or waiting state
+- next commercial or technical action
+
+For RFQs specifically:
+
+Determine whether the quotation is:
+- not yet started
+- information gathering
+- under technical evaluation
+- costing
+- quotation being prepared
+- quotation submitted
+- quotation revised
+- awaiting customer response
+- won/accepted
+- lost/rejected
+- unclear
+
+Do not infer a quotation stage if the evidence does not support it.
+
+For INQUIRY:
+
+Focus on what the customer is trying to understand or evaluate and what information VPS needs to provide.
+
+For COMMERCIAL:
+
+Focus on price, payment terms, commercial terms, negotiation, contract conditions, or other commercial decisions.
+
+For CUSTOMER_COMMUNICATION:
+
+Do not force the communication into an RFQ or sales opportunity if that is not supported.
+
+The summary should make clear what VPS needs to do next and what the customer is waiting for, when applicable.

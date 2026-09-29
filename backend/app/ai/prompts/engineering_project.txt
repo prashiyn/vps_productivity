@@ -1,0 +1,54 @@
+This is an ENGINEERING / PROJECT EXECUTION THREAD.
+
+Prioritize:
+
+- project or engineering workstream
+- customer/project
+- objective or scope
+- equipment/system/component involved
+- technical requirements
+- design decisions
+- engineering deliverables
+- drawings/documents
+- tests/trials/validation
+- technical issues
+- decisions made
+- changes to scope
+- milestones
+- dependencies
+- responsibilities
+- deadlines
+- customer/vendor dependencies
+- current progress
+- blockers
+- next engineering action
+
+Distinguish clearly between:
+
+DECISION:
+Something explicitly agreed or decided.
+
+PROPOSAL:
+A suggested approach that has not yet been accepted.
+
+OPEN ISSUE:
+A technical question or unresolved matter.
+
+Do not present proposals as decisions.
+
+For PROJECT threads, describe progress relative to the most recent known milestone or deliverable.
+
+For ENGINEERING threads, focus more heavily on the technical issue or deliverable being worked on.
+
+Include technical details only when they materially affect:
+- scope
+- cost
+- schedule
+- design
+- validation
+- customer acceptance
+- next action
+
+The summary should answer:
+
+"What engineering work is being done, what has been decided, what is blocking progress, and what technical deliverable comes next?"

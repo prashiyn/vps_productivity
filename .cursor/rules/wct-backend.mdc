@@ -1,0 +1,29 @@
+---
+description: FastAPI, SQLAlchemy, Celery, and object-engine conventions for the backend.
+globs: backend/**/*.{py,toml},workers/**/*.py,integrations/**/*.py
+alwaysApply: false
+---
+
+# Backend Conventions
+
+## Layering
+
+- `api/` routers — thin; auth + call services.
+- `services/` — business logic, confidence gate, apply AI output, audit writes.
+- `models/` — SQLAlchemy 2.0 from `/docs/05`.
+- `schemas/` — Pydantic request/response **and** AI contracts (`/docs/06` §7).
+- `ai/` — `AIService` Protocol + providers; prompts as **files** in `ai/prompts/`.
+- `core/` — config, security, RBAC query scope, DB session, audit helpers.
+
+## Hard rules
+
+- Heavy/AI work → **Celery workers only**, never the request path.
+- Load-bearing field changes (`owner_id`, `status`, `due_at`, `priority`, `organization_id`, money fields) → always write `audit_log`.
+- RBAC visibility (`admin`/`manager`/`member`) enforced in **query scope**, not only UI.
+- Ingestion idempotent on `gmail_message_id`.
+- External systems behind adapters (`Gmail`, `Calendar`, `Erp`, `Knowledge`); stubs OK in MVP except Gmail.
+
+## Object engine
+
+- Create/update via one object-engine service; companion `*_details` row by `object_type`.
+- Human-readable `code`: `TYPE-YEAR-#####` (e.g. `RFQ-2026-00427`).

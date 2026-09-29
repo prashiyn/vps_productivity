@@ -1,0 +1,29 @@
+---
+description: Slice-by-slice MVP build discipline. Always apply when implementing.
+alwaysApply: true
+---
+
+# Build Discipline
+
+## Stack (locked — green-field)
+
+Next.js (App Router) + FastAPI + PostgreSQL 16 + Redis/Celery + MinIO + Google OAuth (Workspace domain) + Gmail API (domain-wide delegation, `gmail.readonly` in MVP).
+
+Repo layout and slice order: `/docs/07_CURSOR_BUILD_PLAN.md`.
+
+## How to build
+
+1. **One vertical slice at a time** in order Slice 0 → 11. Do not skip ahead.
+2. Do **not** scaffold future-phase features "while you're there."
+3. Finish the slice **definition-of-done** before starting the next.
+4. First end-to-end loop (Slices 0–5): *Gmail → classify → RFQ object → Triage + Thread*.
+
+## Before writing code
+
+- Read the docs relevant to the current slice (see skill `wct-consult-docs`).
+- Match schema to `/docs/05`, AI contracts to `/docs/06`, screens to `/docs/02`.
+
+## Secrets & config
+
+- Google service-account key: `config/credentials.json` (never commit).
+- Other secrets via env / `.env` (never commit). See `wct-secrets` rule.

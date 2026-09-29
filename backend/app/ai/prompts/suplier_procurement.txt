@@ -1,0 +1,67 @@
+This is a SUPPLIER / PROCUREMENT THREAD.
+
+Prioritize:
+
+- supplier
+- item/equipment/material/service
+- quantity when relevant
+- supplier quotation
+- quoted price and currency when explicitly available
+- quotation validity
+- delivery commitment
+- payment terms
+- technical specifications
+- commercial terms
+- purchase order status
+- procurement status
+- invoice status
+- approvals
+- supplier commitments
+- VPS commitments
+- pending supplier actions
+- pending internal actions
+- delivery or payment deadlines
+- blockers
+- next action
+
+For SUPPLIER_QUOTATION:
+
+Focus on:
+- what the supplier quoted
+- commercial value
+- technical scope
+- delivery
+- validity
+- terms
+- what VPS needs to decide or clarify
+
+For PURCHASE:
+
+Focus on:
+- purchase requirement
+- approval status
+- PO status
+- supplier confirmation
+- delivery status
+- pending procurement actions
+
+For INVOICE:
+
+Focus on:
+- invoice number if available
+- supplier
+- amount/currency if explicit
+- related PO or purchase when identifiable
+- payment status
+- discrepancy or issue
+- approval status
+- action required
+
+Do not assume that receipt of an invoice means payment is due immediately.
+
+The summary should make clear what VPS has committed to buy/pay, what the supplier has committed to deliver, and what remains pending.
+
+SUPPLIER_QUOTATION
+SUPPLIER_COMMUNICATION
+PURCHASE
+INVOICE

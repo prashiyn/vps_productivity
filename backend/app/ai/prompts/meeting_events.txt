@@ -1,0 +1,55 @@
+This is a MEETING / EVENT THREAD.
+
+Prioritize:
+
+- event or meeting purpose
+- participants
+- organization/customer/supplier
+- date and time
+- location or virtual meeting information when relevant
+- agenda
+- decisions
+- discussion topics that affect business
+- commitments
+- action items
+- owners
+- deadlines
+- follow-up required
+- preparation required
+- current scheduling status
+
+For MEETING threads:
+
+If the meeting has not occurred, focus on:
+- purpose
+- participants
+- agenda
+- preparation required
+- expected decisions
+- scheduling status
+
+If the meeting has occurred, focus on:
+- decisions
+- commitments
+- action items
+- owners
+- deadlines
+- unresolved matters
+
+For EVENT / EXHIBITION:
+
+Focus on:
+- event
+- organizer
+- date/location
+- relevance to VPS
+- participation status
+- required preparation
+- commercial/customer opportunities
+- follow-up actions
+
+Do not treat a generic event invitation as a business commitment unless the thread establishes one.
+
+The summary should answer:
+
+"What is the event/meeting, why does it matter, what happened or is planned, and what does VPS need to do next?"

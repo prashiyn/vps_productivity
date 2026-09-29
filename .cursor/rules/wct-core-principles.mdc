@@ -1,0 +1,33 @@
+---
+description: Load-bearing product principles for VPS Work Control Tower. Always apply.
+alwaysApply: true
+---
+
+# VPS Work Control Tower — Core Principles
+
+Source of truth: `/docs/00`–`07`. Prefer docs over inventing behaviour.
+
+## Product identity
+
+- This is a **system of record for commitments and work**, not an email app.
+- Master record: **Business Object** ← Activity ← Source (email is one source only).
+- Umbrella: VPS-BOS. Module: **WCT** (MVP = Email Control Tower).
+
+## Non-negotiables
+
+1. **Email is not the master record.** Never model the product as a smarter inbox.
+2. **One `business_object` engine.** Type fields live in `*_details` tables. No per-type table graphs.
+3. **Single accountable owner** (named person). Null owner → Unowned queue. Never "Sales" as owner.
+4. **LLM never writes the DB.** Model → structured JSON → service validates/gates/applies + audit.
+5. **AI: Observe + Recommend only in MVP.** Confirm before mutating load-bearing fields (except confidence auto-create gate in Triage).
+6. **Every screen answers:** What happened? What is happening? What needs to happen next?
+7. **Exceptions, not notification storms.** Daily digest + critical-only alerts.
+8. **No Knowledge System / ERP / Calendar write-back coupling in MVP.** Adapters stubbed only.
+
+## MVP object types (only these)
+
+`rfq` · `service_request` · `supplier_quote` · `meeting` · `event` · `information` · `task`
+
+## Out of MVP (do not build)
+
+Outbound/auto email send · WhatsApp/voice · free-form Ask VPS copilot · complex workflows · mobile app · vector-heavy retrieval · deep Knowledge System integration · dozens of object types.

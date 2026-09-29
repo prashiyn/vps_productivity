@@ -1,0 +1,2 @@
+Summarise this business thread in ≤5 sentences for a busy manager: what happened, current
+status, and what must happen next. Plain text only — no JSON, no markdown headings.

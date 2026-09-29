@@ -1,0 +1,37 @@
+---
+description: AI classification, extraction, confidence gating, and LLM boundary rules.
+globs: backend/app/ai/**/*,backend/app/services/**/*extract*,backend/app/services/**/*triage*,workers/tasks/**/*
+alwaysApply: false
+---
+
+# AI Pipeline Rules
+
+## Boundary
+
+```
+LLM (via LiteLLM) → structured JSON + confidence → application service (validate · gate · apply · audit) → DB
+```
+
+Never let provider SDKs or LiteLLM touch the ORM/session directly. Route all calls through `AIService` in `backend/app/ai/`. Per-task models live in `config/llm_config.yml`; API keys in `.env` (`GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`). Use LiteLLM ids like `groq/llama-3.1-8b-instant`.
+
+## Confidence gate (classification)
+
+| Confidence | Action |
+|------------|--------|
+| `> 0.95` | Auto-create; Triage pre-confirmed |
+| `0.80–0.95` | Create as suggested; needs confirm |
+| `< 0.80` | Needs Review; human classifies |
+
+Invalid / non-JSON / failed Pydantic → `processing_state=error` + Needs Review. Never silent bad write.
+
+## Cross-mailbox
+
+Classify/extract/apply **once per canonical `raw_email`** (`rfc_message_id`). Duplicate `raw_email_mailbox` sightings must not re-call the LLM or create another object.
+
+## Entity resolution (before LLM)
+
+Domain → exact email → fuzzy (`pg_trgm`) suggestion → Triage match/create. No ML clustering in MVP.
+
+## Provenance
+
+Every AI field → `ai_extraction` with `confidence`, `activity_id`, `model_ref` (LiteLLM model id). Store Triage corrections in `classification_feedback`.
