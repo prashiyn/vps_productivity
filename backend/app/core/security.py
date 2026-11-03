@@ -53,11 +53,9 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> Current
         and not (settings.google_client_id or "").strip()
     )
     if user is None:
-        default_role = DbUserRole.manager if local_no_oauth else (
-            DbUserRole.manager
-            if settings.app_env in {"local", "dev", "development"}
-            else DbUserRole.member
-        )
+        # Only the shared local no-OAuth operator is auto-manager; real Google
+        # logins default to member (Admin can promote via Users).
+        default_role = DbUserRole.manager if local_no_oauth else DbUserRole.member
         user = AppUser(
             email=email,
             full_name=session_user.get("name") or email,

@@ -32,6 +32,7 @@ async def login(request: Request):
         request.session["user"] = {
             "email": f"dev@{settings.google_allowed_domain}",
             "name": "Dev User",
+            "picture": "",
         }
         return RedirectResponse(url=frontend)
     redirect_uri = settings.google_redirect_uri
@@ -52,6 +53,7 @@ async def auth_callback(request: Request):
     request.session["user"] = {
         "email": email,
         "name": info.get("name") or email,
+        "picture": info.get("picture") or "",
     }
     frontend = settings.cors_origins[0] if settings.cors_origins else "http://localhost:3000"
     return RedirectResponse(url=frontend)
@@ -67,13 +69,14 @@ async def me(request: Request, db: Session = Depends(get_db)):
     email = user["email"]
     row = db.query(AppUser).filter(AppUser.email == email).one_or_none()
     if row is None:
-        # Local/dev: managers so Work List + Control Tower are usable while
-        # routing rules / triage assignment are still sparse.
         from app.models.enums import UserRole as DbUserRole
 
-        default_role = (
-            DbUserRole.manager if settings.app_env in {"local", "dev", "development"} else DbUserRole.member
+        local_no_oauth = (
+            settings.app_env in {"local", "dev", "development"}
+            and not (settings.google_client_id or "").strip()
         )
+        # Shared local bypass → manager; Google sign-in → member until Admin promotes.
+        default_role = DbUserRole.manager if local_no_oauth else DbUserRole.member
         row = AppUser(
             email=email,
             full_name=user.get("name") or email,
@@ -87,6 +90,7 @@ async def me(request: Request, db: Session = Depends(get_db)):
         "id": str(row.id),
         "email": row.email,
         "name": row.full_name,
+        "picture": user.get("picture") or None,
         "role": row.role.value if hasattr(row.role, "value") else row.role,
     }
 

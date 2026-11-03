@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.activity import RawEmail, RawEmailMailbox
-from app.services.email_identity import extract_address, extract_address_list, header_map
+from app.services.email_identity import (
+    extract_address,
+    extract_address_list,
+    header_map,
+    recipients_from_raw,
+)
 from app.services.ingest import _attachment_parts, _extract_bodies, _parse_received_at
 from integrations.gmail.adapter import get_gmail_adapter
 
@@ -69,12 +74,13 @@ def _serialize_stored(
                     "gmail_attachment_id": None,
                 }
             )
+    to_emails, cc_emails = recipients_from_raw(raw)
     return {
         "raw_email_id": raw.id,
         "subject": raw.subject,
         "from_email": raw.from_email,
-        "to_emails": list(raw.to_emails or []),
-        "cc_emails": list(raw.cc_emails or []),
+        "to_emails": to_emails,
+        "cc_emails": cc_emails,
         "received_at": raw.received_at,
         "body_text": raw.body_text,
         "body_html": raw.body_html,
@@ -110,7 +116,15 @@ def fetch_live_email(db: Session, raw_email_id: UUID) -> dict[str, Any]:
     used: RawEmailMailbox | None = None
     for sighting in sightings:
         try:
-            gmail_msg = adapter.get_message(sighting.mailbox, sighting.gmail_message_id)
+            gmail_msg, fetch_err = adapter.get_message(
+                sighting.mailbox, sighting.gmail_message_id
+            )
+            if fetch_err and last_error is None:
+                last_error = (
+                    "Gmail message not found (may be deleted)"
+                    if fetch_err == "not_found"
+                    else f"Gmail fetch {fetch_err}"
+                )
         except Exception as exc:
             last_error = str(exc)
             logger.exception(
@@ -158,13 +172,19 @@ def fetch_live_email(db: Session, raw_email_id: UUID) -> dict[str, Any]:
         stored = _serialize_stored(raw, mailboxes, live=True)
         attachments = stored["attachments"]
 
-    # Prefer live headers; fall back to Delivered-To / stored when To is empty
-    to_emails = extract_address_list(headers.get("to")) or list(raw.to_emails or [])
+    # Prefer live headers; fall back to Delivered-To / repaired stored when To is empty
+    to_emails = extract_address_list(headers.get("to"))
+    if not to_emails:
+        stored_to, _ = recipients_from_raw(raw)
+        to_emails = stored_to
     if not to_emails:
         delivered = extract_address(headers.get("delivered-to"))
         if delivered:
             to_emails = [delivered]
-    cc_emails = extract_address_list(headers.get("cc")) or list(raw.cc_emails or [])
+    cc_emails = extract_address_list(headers.get("cc"))
+    if not cc_emails:
+        _, stored_cc = recipients_from_raw(raw)
+        cc_emails = stored_cc
 
     return {
         "raw_email_id": raw.id,
@@ -203,7 +223,7 @@ def download_live_attachment(
 
     # Resolve filename/mime from a fresh message when possible
     for sighting in sightings:
-        msg = adapter.get_message(sighting.mailbox, sighting.gmail_message_id)
+        msg, _err = adapter.get_message(sighting.mailbox, sighting.gmail_message_id)
         if not msg:
             continue
         for part in _attachment_parts(msg.get("payload") or {}):

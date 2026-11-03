@@ -1,16 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { apiGet, apiSend } from "@/lib/api";
 import { CLASSIFICATION_CATEGORIES, categoryLabel } from "@/lib/categories";
 import { EmailMessageCard, type EmailMessage } from "@/components/EmailThreadPanel";
+import { backNavFromSearch } from "@/lib/nav";
 
 type Assignee = {
   id: string;
   label: string;
+};
+
+type Org = {
+  id: string;
+  legal_name: string;
+  email_domains?: string[];
 };
 
 type TriageDetail = EmailMessage & {
@@ -25,14 +32,27 @@ type TriageDetail = EmailMessage & {
   action_required?: boolean;
   urgency?: string;
   entity_name?: string;
+  organization_id?: string;
 };
 
 export default function TriageDetailPage() {
+  return (
+    <Suspense fallback={<p>Loading email…</p>}>
+      <TriageDetailInner />
+    </Suspense>
+  );
+}
+
+function TriageDetailInner() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const search = useSearchParams();
+  const back = backNavFromSearch(search, { focusId: id });
   const qc = useQueryClient();
   const [category, setCategory] = useState("");
   const [ownerId, setOwnerId] = useState("");
+  const [organizationId, setOrganizationId] = useState("");
+  const [createOrgName, setCreateOrgName] = useState("");
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["triage-detail", id],
@@ -42,18 +62,25 @@ export default function TriageDetailPage() {
     queryKey: ["assignees"],
     queryFn: () => apiGet<Assignee[]>("/api/admin/assignees"),
   });
+  const orgs = useQuery({
+    queryKey: ["orgs"],
+    queryFn: () => apiGet<Org[]>("/api/admin/organizations"),
+  });
 
   const classify = useMutation({
     mutationFn: () =>
-      apiSend(`/api/triage/${id}/classify`, "POST", {
+      apiSend<{ status?: string }>(`/api/triage/${id}/classify`, "POST", {
         classification_category: category,
       }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ["triage"] });
       qc.invalidateQueries({ queryKey: ["triage-summary"] });
       qc.invalidateQueries({ queryKey: ["triage-detail", id] });
       qc.invalidateQueries({ queryKey: ["work"] });
       setCategory("");
+      if (result?.status === "ignored") {
+        router.push(back.href);
+      }
     },
   });
 
@@ -62,13 +89,17 @@ export default function TriageDetailPage() {
       apiSend(`/api/triage/${id}/decide`, "POST", {
         action,
         owner_id: ownerId || null,
+        organization_id: organizationId || null,
+        create_organization_name:
+          !organizationId && createOrgName.trim() ? createOrgName.trim() : null,
       }),
     onSuccess: (_, action) => {
       qc.invalidateQueries({ queryKey: ["triage"] });
       qc.invalidateQueries({ queryKey: ["triage-summary"] });
       qc.invalidateQueries({ queryKey: ["work"] });
+      qc.invalidateQueries({ queryKey: ["orgs"] });
       if (action === "reject" || action === "accept") {
-        router.push("/triage?tab=unclassified");
+        router.push(back.href);
       }
     },
   });
@@ -92,11 +123,11 @@ export default function TriageDetailPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <Link
-        href="/triage?tab=unclassified"
+        href={back.href}
         className="inline-flex items-center gap-1.5 text-sm text-slate-600 hover:text-slate-900"
       >
         <span aria-hidden="true">←</span>
-        Back to Unclassified
+        {back.label}
       </Link>
 
       {data.ai_summary && (
@@ -119,6 +150,8 @@ export default function TriageDetailPage() {
         <h2 className="font-semibold">Classify</h2>
         <p className="mt-1 text-sm text-slate-600">
           Read the message above, then set the category. Accept moves it into Work List.
+          Dubious parks uncertain mail for review. Ignore permanently removes this email
+          and its chain from Triage and Work (manual only).
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <select
@@ -147,33 +180,73 @@ export default function TriageDetailPage() {
           )}
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4">
-          <select
-            className="rounded border bg-white px-2 py-1.5 text-sm"
-            value={ownerId}
-            onChange={(e) => setOwnerId(e.target.value)}
-          >
-            <option value="">Owner (optional)</option>
-            {(assignees.data || []).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-          <button
-            className="rounded bg-emerald-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
-            disabled={!data.object_code || decide.isPending}
-            onClick={() => decide.mutate("accept")}
-          >
-            Accept
-          </button>
-          <button
-            className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate("reject")}
-          >
-            Reject
-          </button>
+        <div className="mt-4 space-y-3 border-t pt-4">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Organization
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Match an existing org or create one. On Accept, the sender domain is written
+              back so future mail matches automatically.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <select
+                className="rounded border bg-white px-2 py-1.5 text-sm"
+                value={organizationId}
+                onChange={(e) => {
+                  setOrganizationId(e.target.value);
+                  if (e.target.value) setCreateOrgName("");
+                }}
+              >
+                <option value="">Match existing…</option>
+                {(orgs.data || []).map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.legal_name}
+                    {(o.email_domains || []).length
+                      ? ` (${(o.email_domains || []).join(", ")})`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-slate-400">or</span>
+              <input
+                className="rounded border px-2 py-1.5 text-sm"
+                placeholder="Create new org name"
+                value={createOrgName}
+                disabled={Boolean(organizationId)}
+                onChange={(e) => setCreateOrgName(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="rounded border bg-white px-2 py-1.5 text-sm"
+              value={ownerId}
+              onChange={(e) => setOwnerId(e.target.value)}
+            >
+              <option value="">Owner (optional)</option>
+              {(assignees.data || []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+            <button
+              className="rounded bg-emerald-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+              disabled={!data.object_code || decide.isPending}
+              onClick={() => decide.mutate("accept")}
+            >
+              Accept
+            </button>
+            <button
+              className="rounded border px-3 py-1.5 text-sm disabled:opacity-50"
+              disabled={decide.isPending}
+              title="Remove this email and its chain from all flows"
+              onClick={() => decide.mutate("reject")}
+            >
+              Ignore
+            </button>
+          </div>
         </div>
       </div>
     </div>

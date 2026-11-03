@@ -50,8 +50,10 @@ Plus the eight acceptance criteria in `02` §9.
 
 ## Phase 2 — Business Threads (enrichment depth)
 **Goal:** the system becomes genuinely useful for doing work, not just seeing it.
-**Spec:** `10_PHASE2_BUSINESS_THREADS_SPEC.md` (Slices 12–18). Basic enrichment shipped in
-MVP Slice 8; Phase 2 deepens it and adds waiting / commitments / audit UI.
+**Spec:** `13_PHASE2_BUSINESS_THREAD_SPECS.md` (current). `10_PHASE2_BUSINESS_THREADS_SPEC.md`
+is the original slice plan (Slices 12–18). Basic enrichment shipped in MVP Slice 8;
+Phase 2 adds the task lifecycle, dated follow-ups, the waiting register, commitment
+views, and the History view.
 **Scope:**
 - Enrichment depth (confirm-apply, note / call / upload, category-aware re-summary).
 - Tasks, deadlines, next-action management; My Work identity (assignee ↔ login user).
@@ -156,7 +158,7 @@ audited and reversible, with measured error rate below an agreed threshold.
 ```
 Phase 0  Foundation            → schema + first slice scaffold + Gmail read
 Phase 1  Email Control Tower   → MVP: capture · classify · own · trace   ★ ship here
-Phase 2  Business Threads      → enrich depth · follow-ups · waiting · commitments · audit UI  (docs/10)
+Phase 2  Business Threads      → tasks · follow-ups · waiting · commitments · History  (docs/13)
 Phase 3  Calendar + Meetings   → meetings join the graph · prep views
 Phase 4  AI Copilot            → Ask VPS · why-stuck · what-we-promised
 Phase 5  Assisted Comms        → draft → review → send (human-approved)

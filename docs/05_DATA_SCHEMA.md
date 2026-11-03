@@ -161,6 +161,9 @@ CREATE INDEX idx_bo_due         ON business_object(due_at);
 CREATE INDEX idx_bo_at_risk     ON business_object(is_at_risk) WHERE is_at_risk = true;
 CREATE INDEX idx_bo_unowned     ON business_object(id) WHERE owner_id IS NULL
                                    AND status NOT IN ('completed','cancelled');
+-- Owner-assignment backfill and the unowned queue, by classifier label.
+CREATE INDEX idx_bo_unowned_category ON business_object(primary_category)
+                                   WHERE owner_id IS NULL;
 -- full-text over title + description + ai_summary (search + Ask VPS)
 ALTER TABLE business_object ADD COLUMN search_tsv tsvector
   GENERATED ALWAYS AS (
@@ -437,6 +440,16 @@ CREATE TABLE raw_email (
 CREATE INDEX idx_raw_email_state  ON raw_email(processing_state);
 CREATE INDEX idx_raw_email_triage ON raw_email(triage_state);
 CREATE INDEX idx_raw_email_object ON raw_email(object_id);
+-- Work list "email since date" and per-object latest email. object_id was specified
+-- above and was missing in the live database; the composite covers that lookup.
+CREATE INDEX idx_raw_email_object_received ON raw_email(object_id, received_at)
+  WHERE object_id IS NOT NULL;
+CREATE INDEX idx_raw_email_received_object ON raw_email(received_at, object_id)
+  WHERE received_at IS NOT NULL AND object_id IS NOT NULL;
+-- Triage open queue, ordered by received_at (list + summary).
+CREATE INDEX idx_raw_email_open_received ON raw_email(received_at DESC NULLS LAST)
+  WHERE triage_state IN ('pending', 'needs_review')
+    AND processing_state <> 'ignored';
 
 -- Per-mailbox sightings of the same canonical message
 CREATE TABLE raw_email_mailbox (

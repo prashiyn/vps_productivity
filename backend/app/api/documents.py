@@ -13,6 +13,7 @@ from app.core.security import CurrentUser, get_current_user
 from app.models.activity import Document
 from app.models.business_object import BusinessObject
 from app.services import storage
+from app.services.download_headers import content_disposition_attachment
 from app.services.rbac import user_can_view_object
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
@@ -36,15 +37,12 @@ def download_document(
     except Exception as exc:
         raise HTTPException(404, f"File missing in storage: {exc}") from exc
 
-    filename = doc.filename or "attachment"
-    # Avoid breaking Content-Disposition with quotes/newlines
-    safe_name = filename.replace('"', "_").replace("\n", " ").replace("\r", " ")
     media = doc.mime_type or "application/octet-stream"
     return Response(
         content=data,
         media_type=media,
         headers={
-            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "Content-Disposition": content_disposition_attachment(doc.filename),
             "Cache-Control": "private, max-age=60",
         },
     )

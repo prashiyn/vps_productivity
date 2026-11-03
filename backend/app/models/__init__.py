@@ -3,6 +3,7 @@ from app.models.activity import (
     AiExtraction,
     AuditLog,
     ClassificationFeedback,
+    ClassificationRule,
     Commitment,
     Document,
     EmailThread,
@@ -11,26 +12,36 @@ from app.models.activity import (
     Notification,
     ObjectCodeSequence,
     ObjectEmbedding,
+    OwnerAssignmentRule,
     RawEmail,
     RawEmailMailbox,
     RoutingRule,
 )
 from app.models.business_object import BusinessObject, ObjectPerson, ObjectRelationship
 from app.models.details import (
+    EngineeringDetails,
     EventDetails,
+    FinanceAccountsDetails,
     InformationDetails,
     MeetingDetails,
+    PurchaseDetails,
+    PurchaseOrderDetails,
     RfqDetails,
     ServiceDetails,
     SupplierQuoteDetails,
     TaskDetails,
 )
+from app.models.app_setting import AppSetting
 from app.models.assignee import Assignee
+from app.models.operator_label import BusinessObjectTag, OperatorLabel
 from app.models.identity import AppUser, Contact, Organization, Team, TeamMember
 
 __all__ = [
     "AppUser",
+    "AppSetting",
     "Assignee",
+    "OperatorLabel",
+    "BusinessObjectTag",
     "Team",
     "TeamMember",
     "Organization",
@@ -45,11 +56,17 @@ __all__ = [
     "EventDetails",
     "InformationDetails",
     "TaskDetails",
+    "PurchaseOrderDetails",
+    "PurchaseDetails",
+    "FinanceAccountsDetails",
+    "EngineeringDetails",
     "Activity",
     "Document",
     "Commitment",
     "AiExtraction",
     "ClassificationFeedback",
+    "ClassificationRule",
+    "OwnerAssignmentRule",
     "RoutingRule",
     "EmailThread",
     "EmailThreadGmailRef",

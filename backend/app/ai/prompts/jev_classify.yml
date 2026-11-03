@@ -1,0 +1,86 @@
+# Short criteria for Jev /v1/decide. Not a generative prompt.
+# Keys must match AI_CLASSIFICATION_CATEGORIES and BUSINESS_INTENTS.
+
+categories:
+  RFQ: External party asks for a price, quotation, offer, bid, or budgetary quote for a product or scope.
+  INQUIRY: External product, capability, or feasibility question without a clear quotation request or a service problem.
+  SERVICE_REQUEST: Support, repair, spare, breakdown, or service on existing equipment. Not a new-machine quotation.
+  SUPPLIER_QUOTATION: A supplier sends VPS a quotation, price, or commercial offer.
+  SUPPLIER_COMMUNICATION: Supplier operational mail that is not itself a quotation.
+  CUSTOMER_COMMUNICATION: General customer mail that is not an RFQ, inquiry, service request, or complaint.
+  MEETING: Scheduling, confirming, rescheduling, or the content of a meeting.
+  EVENT: A business event that is not a meeting or an exhibition.
+  EXHIBITION: Trade show, booth, or exhibition invitation or logistics.
+  INFORMATION: Non-actionable business information with no stronger category.
+  PUBLICATIONS: Industry publication, newsletter, journal, or magazine.
+  INVOICE: The email is about an invoice document itself (copy, submit, correct, acknowledge).
+  FINANCE_ACCOUNTS: Payments, collections, tax, banking, reconciliation, or finance approvals. Not a lone invoice file.
+  COMMERCIAL: Price, payment, or commercial-terms negotiation that is not an RFQ, invoice, or accounts case.
+  PURCHASE: Purchasing or procurement activity before a formal purchase order.
+  PURCHASE_ORDER: An actual purchase order being issued, received, or amended.
+  ENGINEERING: Specific technical or engineering work, review, or drawing.
+  PROJECT: An identified multi-step project update or coordination.
+  COMPLAINT: Formal dissatisfaction or escalation about VPS work or equipment.
+  INTERNAL: Internal VPS coordination that does not clearly advance another category.
+  PERSONAL: Personal, non-business content.
+  IRRELEVANT: Clearly irrelevant, spam, or non-business noise.
+  UNKNOWN: None of the categories can be reliably determined.
+
+intents:
+  request_quotation: Asking VPS for a quotation or price.
+  request_information: Asking for information.
+  request_service: Asking for service or support.
+  report_problem: Reporting a problem or breakdown.
+  raise_complaint: Raising a complaint.
+  provide_quotation: Sending a quotation.
+  provide_information: Providing information.
+  provide_publication: Sharing a publication or newsletter.
+  request_meeting: Asking to meet.
+  confirm_meeting: Confirming a meeting.
+  reschedule_meeting: Moving a meeting.
+  invite_to_event: Inviting to an event.
+  invite_to_exhibition: Inviting to an exhibition.
+  provide_invoice: Sending or discussing an invoice document.
+  request_payment: Asking for payment.
+  confirm_payment: Confirming a payment.
+  provide_receipt: Sending a receipt.
+  request_finance_approval: Asking for a finance approval.
+  report_discrepancy: Reporting an accounts or document discrepancy.
+  tax_compliance: Tax, GST, or TDS matter.
+  reconciliation_update: Reconciliation update.
+  discuss_commercial_terms: Negotiating commercial terms.
+  place_purchase_order: Placing or sending a purchase order.
+  request_purchase: Requesting a purchase before a PO exists.
+  provide_supplier_update: Supplier status update.
+  request_supplier_action: Asking a supplier to act.
+  technical_question: A technical question.
+  technical_review: A technical review.
+  engineering_action: Engineering work to be done.
+  project_update: Project status update.
+  project_coordination: Coordinating project work.
+  project_action: A project action to take.
+  customer_update: Update to or from a customer.
+  supplier_update: Update to or from a supplier.
+  internal_coordination: Internal coordination.
+  internal_information: Internal information sharing.
+  follow_up: A chase or reminder with no clearer intent.
+  acknowledgement: Acknowledgement only.
+  share_document: Sharing a document.
+  notification: A notification with no request.
+  other: Some other intent.
+  unknown: Intent cannot be determined.
+
+urgency:
+  CRITICAL: Immediate safety, outage, or deadline that cannot slip.
+  HIGH: Needs action today or a hard near deadline.
+  MEDIUM: Normal business priority.
+  LOW: Can wait.
+  NONE: No time pressure.
+  UNKNOWN: Urgency cannot be determined.
+
+party:
+  customer: Sender is a customer or prospect buying from VPS.
+  supplier: Sender is a supplier selling to VPS.
+  internal: Sender is inside VPS.
+  other_external: External party that is neither customer nor supplier.
+  unknown: Party role cannot be determined.

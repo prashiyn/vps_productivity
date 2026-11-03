@@ -124,3 +124,54 @@ class TaskDetails(Base):
     )
     blocked_reason: Mapped[str | None] = mapped_column(Text)
     dependency_task_ids: Mapped[list] = mapped_column(JSONB, default=list)
+
+
+class PurchaseOrderDetails(Base):
+    __tablename__ = "purchase_order_details"
+
+    object_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True
+    )
+    po_numbers: Mapped[list] = mapped_column(JSONB, default=list)
+    po_direction: Mapped[str | None] = mapped_column(Text)  # VPS_TO_SUPPLIER | CUSTOMER_TO_VPS
+    po_value: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    currency: Mapped[str | None] = mapped_column(Text)
+    delivery_date: Mapped[date | None] = mapped_column(Date)
+    product_or_service: Mapped[str | None] = mapped_column(Text)
+
+
+class PurchaseDetails(Base):
+    __tablename__ = "purchase_details"
+
+    object_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True
+    )
+    item_or_service: Mapped[str | None] = mapped_column(Text)
+    procurement_stage: Mapped[str | None] = mapped_column(Text)
+    estimated_value: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    currency: Mapped[str | None] = mapped_column(Text)
+
+
+class FinanceAccountsDetails(Base):
+    __tablename__ = "finance_accounts_details"
+
+    object_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True
+    )
+    document_kind: Mapped[str | None] = mapped_column(Text)  # invoice | payment | credit_note | …
+    document_number: Mapped[str | None] = mapped_column(Text)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
+    currency: Mapped[str | None] = mapped_column(Text)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    party_role: Mapped[str | None] = mapped_column(Text)  # customer | supplier
+
+
+class EngineeringDetails(Base):
+    __tablename__ = "engineering_details"
+
+    object_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True
+    )
+    topic: Mapped[str | None] = mapped_column(Text)
+    project_name: Mapped[str | None] = mapped_column(Text)
+    work_kind: Mapped[str | None] = mapped_column(Text)  # engineering | project

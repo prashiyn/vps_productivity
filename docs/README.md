@@ -41,12 +41,16 @@ documentation project. Documents are numbered in build-dependency order.
 | 07 | `07_CURSOR_BUILD_PLAN.md` | ✅ Complete | Repo structure, 12-slice vertical sequence, paste-ready Cursor prompts, definition-of-done |
 | 08 | `08_EMAIL_INBOUND_CLASSIFICATION.md` | ✅ Complete | Classifier labels, contracts, prompts (fine-grained `primary_category`) |
 | 09 | `09_CATEGPRY_AWARE_SUMMARY.md` | ✅ Complete | Summary families + category-aware thread summarization |
-| 10 | `10_PHASE2_BUSINESS_THREADS_SPEC.md` | ✅ Complete | Phase 2: enrichment depth, tasks, graduated follow-ups, waiting register, commitments, audit UI |
+| 10 | `10_PHASE2_BUSINESS_THREADS_SPEC.md` | ✅ Complete | Original Phase 2 slice plan (Slices 12–18). Current behaviour is doc 13 |
+| 11 | `11_FINANCE_ACCOUNTS.md` | ✅ Complete | Finance / accounts object |
+| 12 | `12-PURCHASE_ORDER.md` | ✅ Complete | Purchase and purchase-order objects |
+| 13 | `13_PHASE2_BUSINESS_THREAD_SPECS.md` | ✅ Current | **Current Phase 2 spec** — shipped taxonomy plus tasks, follow-ups, waiting, commitments, History |
 
 **Architecture decided: green-field.** Next.js + FastAPI + PostgreSQL + Celery, with
 existing systems (ERPNext, Knowledge System, automation platform) integrated later via APIs
 across clean boundaries. Documents 00–03 are stack-agnostic; 04–07 are written against this
-stack; 08–09 extend AI behaviour; 10 continues build slices 12–18. See
+stack; 08–09 extend AI behaviour; 10 is the original Phase 2 slice plan and **13 is the
+current Phase 2 spec** (11–12 cover finance and purchase orders). See
 `00_PRODUCT_CHARTER.md` §7 and `04_ARCHITECTURE_AND_BUILD_DECISION.md`.
 
 ---

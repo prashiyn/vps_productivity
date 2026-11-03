@@ -4,23 +4,15 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.security import CurrentUser, get_current_user
-from app.models.activity import Activity, RawEmail, RawEmailMailbox
+from app.models.activity import Activity, Commitment, RawEmail, RawEmailMailbox
 from app.models.assignee import Assignee
 from app.models.business_object import BusinessObject
-from app.models.details import (
-    EventDetails,
-    InformationDetails,
-    MeetingDetails,
-    RfqDetails,
-    ServiceDetails,
-    SupplierQuoteDetails,
-    TaskDetails,
-)
+from app.models.details import TaskDetails
 from app.models.enums import ActivityType, ObjectType, SourceType, UniversalStatus
 from app.schemas.api import (
     ActivityOut,
@@ -28,13 +20,21 @@ from app.schemas.api import (
     BusinessObjectPage,
     BusinessObjectPatch,
     ClassifyIn,
+    CommitmentConfirmIn,
     FollowUpIn,
+    FollowUpPromoteIn,
+    FollowUpScheduleIn,
+    ObjectTagsIn,
     QuotationSentIn,
+    TaskCreateIn,
+    TaskPatchIn,
     TypeDetailsPatch,
 )
 from app.services import object_engine
-from app.services.classification_label import classification_categories_for, follow_up_flags_for
-from app.services.manual_classify import apply_manual_classification
+from app.services.classification_label import classification_categories_for, follow_up_flags_for, tags_for
+from app.services.email_body_clean import strip_noise_footers
+from app.services.manual_classify import apply_manual_classification, normalize_category
+from app.services.operator_labels import set_object_tags
 from app.schemas.ai_contracts import WORK_LIST_TAB_ALIASES, WORK_LIST_TABS
 from app.services.object_documents import documents_for_object, serialize_document
 from app.services.object_list_enrichment import (
@@ -43,8 +43,15 @@ from app.services.object_list_enrichment import (
     mailbox_and_latest_for_objects,
 )
 from app.services.party_company import party_company_for_objects
-from app.services.quotation_follow_up import mark_quotation_sent
-from app.services.rbac import apply_visibility_filter, user_can_view_object
+from app.services.quotation_follow_up import is_quotations_object, mark_quotation_sent
+from app.services.rbac import (
+    assert_member_patch_allowed,
+    apply_visibility_filter,
+    is_manager,
+    user_can_view_object,
+)
+from app.services.object_search import object_text_match
+from app.services.work_views import apply_derived_preset
 from app.services.workspace_filters import (
     apply_to_business_object_query,
     filter_objects_by_company,
@@ -57,15 +64,7 @@ MAX_PAGE_SIZE = 100
 
 router = APIRouter(prefix="/api/objects", tags=["objects"])
 
-DETAILS = {
-    ObjectType.rfq: RfqDetails,
-    ObjectType.service_request: ServiceDetails,
-    ObjectType.supplier_quote: SupplierQuoteDetails,
-    ObjectType.meeting: MeetingDetails,
-    ObjectType.event: EventDetails,
-    ObjectType.information: InformationDetails,
-    ObjectType.task: TaskDetails,
-}
+DETAILS = object_engine.DETAILS_CLS
 
 # Allowed Work List sort keys (multi-level via comma: latest_email_at:desc,inbox:asc)
 _SORT_KEYS = {
@@ -76,6 +75,7 @@ _SORT_KEYS = {
     "title",
     "status",
     "priority",
+    "estimated_value",
     "updated_at",
     "owner",
     "company",
@@ -88,11 +88,14 @@ def _serialize(
     category: str | None = None,
     *,
     is_follow_up: bool = False,
+    tags: list[str] | None = None,
 ) -> BusinessObjectOut:
     out = BusinessObjectOut.model_validate(obj)
-    if category:
-        out.classification_category = category
-    out.is_follow_up = is_follow_up
+    out.classification_category = category or obj.primary_category
+    out.summary_family = obj.summary_family
+    tag_list = list(tags or [])
+    out.tags = tag_list
+    out.is_follow_up = is_follow_up or ("follow_up" in tag_list)
     return out
 
 
@@ -153,6 +156,8 @@ def _sort_rows(
                 return row.status.value if row.status else ""
             if f == "priority":
                 return row.priority.value if row.priority else ""
+            if f == "estimated_value":
+                return float(row.estimated_value) if row.estimated_value is not None else -1.0
             return row.updated_at or min_dt
 
         result.sort(key=single_key, reverse=desc)
@@ -193,7 +198,7 @@ def list_objects(
         to_date=to_date,
         mailbox=mailbox,
     )
-    query = apply_visibility_filter(select(BusinessObject), user)
+    query = apply_visibility_filter(select(BusinessObject), user, db)
     now = datetime.now(timezone.utc)
     preset_key = WORK_LIST_TAB_ALIASES.get(preset or "", preset)
     category_tab = preset_key if preset_key in WORK_LIST_TABS else None
@@ -204,30 +209,15 @@ def list_objects(
     else:
         query = query.where(BusinessObject.status != UniversalStatus.cancelled)
 
-    if preset == "overdue":
-        query = query.where(
-            BusinessObject.due_at < now,
-            BusinessObject.status != UniversalStatus.completed,
-        )
-    elif preset == "unowned":
-        query = query.where(
-            BusinessObject.owner_id.is_(None),
-            BusinessObject.status != UniversalStatus.completed,
-        )
-    elif preset == "waiting_external":
-        query = query.where(BusinessObject.status == UniversalStatus.waiting_external)
-    elif preset == "at_risk":
-        query = query.where(BusinessObject.is_at_risk.is_(True))
+    # Shared CT / derived presets (overdue, new_rfqs, meetings_today, …).
+    if preset and preset != "cancelled":
+        derived = apply_derived_preset(query, preset, now)
+        if derived is not None:
+            query = derived
     if object_type:
         query = query.where(BusinessObject.object_type == ObjectType(object_type))
     if q:
-        query = query.where(
-            or_(
-                BusinessObject.title.ilike(f"%{q}%"),
-                BusinessObject.code.ilike(f"%{q}%"),
-                BusinessObject.ai_summary.ilike(f"%{q}%"),
-            )
-        )
+        query = query.where(object_text_match(q))
     query = apply_to_business_object_query(query, ws)
     rows = list(db.execute(query).scalars().all())
     rows = filter_objects_by_company(db, rows, ws.company)
@@ -276,8 +266,14 @@ def list_objects(
     start = (page - 1) * page_size
     page_rows = rows[start : start + page_size]
     follow_ups = follow_up_flags_for(db, [r.id for r in page_rows])
+    tag_map = tags_for(db, [r.id for r in page_rows])
     outs = [
-        _serialize(r, categories.get(r.id), is_follow_up=follow_ups.get(r.id, False))
+        _serialize(
+            r,
+            categories.get(r.id),
+            is_follow_up=follow_ups.get(r.id, False),
+            tags=tag_map.get(r.id, []),
+        )
         for r in page_rows
     ]
     outs = enrich_many(db, page_rows, outs)
@@ -296,9 +292,24 @@ def quotations_rollup(
             ),
         ),
         user,
+        db,
     )
     total = db.execute(query).scalar() or 0
     return {"estimated_value_sum": total, "currency": "INR"}
+
+
+@router.get("/rollups/rfq-by-client")
+def rfq_value_by_client_rollup(
+    limit: int = 40,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    """Open RFQ pipeline value aggregated per client (for prioritization)."""
+    del user
+    from app.services.value_priority import rfq_value_by_client
+
+    lim = max(1, min(limit, 100))
+    return {"items": rfq_value_by_client(db, limit=lim), "currency": "INR"}
 
 
 def _email_attachment_meta(raw: RawEmail) -> list[dict[str, Any]]:
@@ -318,6 +329,8 @@ def _email_attachment_meta(raw: RawEmail) -> list[dict[str, Any]]:
 
 
 def _serialize_email_message(db: Session, raw: RawEmail) -> dict[str, Any]:
+    from app.services.email_identity import recipients_from_raw
+
     boxes = (
         db.execute(
             select(RawEmailMailbox.mailbox).where(RawEmailMailbox.raw_email_id == raw.id)
@@ -325,15 +338,16 @@ def _serialize_email_message(db: Session, raw: RawEmail) -> dict[str, Any]:
         .scalars()
         .all()
     )
+    to_emails, cc_emails = recipients_from_raw(raw)
     return {
         "raw_email_id": raw.id,
         "subject": raw.subject,
         "from_email": raw.from_email,
-        "to_emails": list(raw.to_emails or []),
-        "cc_emails": list(raw.cc_emails or []),
+        "to_emails": to_emails,
+        "cc_emails": cc_emails,
         "received_at": raw.received_at,
-        "body_text": raw.body_text,
-        "body_html": raw.body_html,
+        "body_text": strip_noise_footers(raw.body_text),
+        "body_html": strip_noise_footers(raw.body_html) or raw.body_html,
         "mailboxes": list(boxes) or ([raw.first_mailbox] if raw.first_mailbox else []),
         "attachments": _email_attachment_meta(raw),
         "object_id": raw.object_id,
@@ -462,14 +476,60 @@ def get_object(
             thread_summary = interp["thread_summary"]
             break
 
+    tag_map = tags_for(db, [object_id])
     out = _serialize(
         obj,
         classification_categories_for(db, [object_id]).get(object_id),
         is_follow_up=follow_up_flags_for(db, [object_id]).get(object_id, False),
+        tags=tag_map.get(object_id, []),
     )
     outs = enrich_many(db, [obj], [out])
 
+    child_task_rows = db.execute(
+        select(BusinessObject, TaskDetails)
+        .join(TaskDetails, TaskDetails.object_id == BusinessObject.id)
+        .where(TaskDetails.parent_object_id == object_id)
+        .order_by(BusinessObject.due_at.asc().nullslast(), BusinessObject.created_at.asc())
+    ).all()
+    tasks_out = []
+    for child, td in child_task_rows:
+        tasks_out.append(
+            {
+                "id": str(child.id),
+                "code": child.code,
+                "title": child.title,
+                "status": child.status.value if hasattr(child.status, "value") else str(child.status),
+                "task_status": td.task_status.value
+                if hasattr(td.task_status, "value")
+                else str(td.task_status),
+                "owner_id": str(child.owner_id) if child.owner_id else None,
+                "due_at": child.due_at.isoformat() if child.due_at else None,
+                "assignee_id": str(td.assignee_id) if td.assignee_id else None,
+                "blocked_reason": td.blocked_reason,
+            }
+        )
+
+    commitments = list(
+        db.execute(
+            select(Commitment)
+            .where(Commitment.object_id == object_id)
+            .order_by(Commitment.created_at.asc())
+        ).scalars().all()
+    )
+    commitments_out = [
+        {
+            "id": str(c.id),
+            "party": c.party.value if hasattr(c.party, "value") else str(c.party),
+            "text": c.text,
+            "due_at": c.due_at.isoformat() if c.due_at else None,
+            "status": c.status,
+        }
+        for c in commitments
+    ]
+
     what_happened = (obj.ai_summary or obj.description or obj.title or "").strip()
+
+    from app.services.object_people import people_for_object
 
     return {
         "object": outs[0],
@@ -477,6 +537,9 @@ def get_object(
         "activities": _activities_with_recipients(db, activities),
         "thread_summary": thread_summary,
         "documents": [serialize_document(d) for d in documents],
+        "tasks": tasks_out,
+        "commitments": commitments_out,
+        "people": people_for_object(db, obj),
         "header": {
             "what_happened": what_happened,
             "what_is_happening": f"{obj.status.value} · {obj.priority.value}",
@@ -498,7 +561,7 @@ def _header_get(headers: dict | None, *names: str) -> str | None:
 
 def _activities_with_recipients(db: Session, activities: list[Activity]) -> list[ActivityOut]:
     """Attach To/Cc/Bcc (and From) from linked raw_email when source_ref is a raw id."""
-    from app.services.email_identity import extract_address_list
+    from app.services.email_identity import extract_address_list, recipients_from_raw
 
     raw_ids: list[UUID] = []
     for act in activities:
@@ -533,8 +596,9 @@ def _activities_with_recipients(db: Session, activities: list[Activity]) -> list
         ):
             item.occurred_at = raw.received_at
         item.from_email = raw.from_email
-        item.to_emails = list(raw.to_emails or [])
-        item.cc_emails = list(raw.cc_emails or [])
+        to_emails, cc_emails = recipients_from_raw(raw)
+        item.to_emails = to_emails
+        item.cc_emails = cc_emails
         bcc_header = _header_get(raw.raw_headers, "bcc", "Bcc")
         item.bcc_emails = extract_address_list(bcc_header) if bcc_header else []
         out.append(item)
@@ -552,6 +616,7 @@ def patch_object(
     if not obj or not user_can_view_object(db, user, obj):
         raise HTTPException(404, "Not found")
     data = body.model_dump(exclude_unset=True)
+    assert_member_patch_allowed(user, set(data.keys()))
     if "owner_id" in data and data["owner_id"] is not None:
         assignee = db.get(Assignee, data["owner_id"])
         if not assignee or not assignee.is_active:
@@ -559,18 +624,18 @@ def patch_object(
     if "party_company" in data:
         company = data.pop("party_company")
         data["entity_name"] = (str(company).strip() if company else None) or None
-    for field, value in data.items():
+    # estimated_value goes through set_quoted_value (syncs RFQ quotation_value + priority).
+    has_estimated = "estimated_value" in data
+    estimated_value = data.pop("estimated_value", None) if has_estimated else None
+    # Apply owner before status so a same-request status=triage cannot undo
+    # the auto-promotion to assigned (Work List batch save can send both).
+    field_order = [f for f in data if f != "status"] + (["status"] if "status" in data else [])
+    for field in field_order:
+        value = data[field]
         if field in {"owner_id", "status", "priority", "due_at", "next_action"}:
             object_engine.update_load_bearing_field(
                 db, obj, field, value, changed_by=user.id, reason="api_patch"
             )
-            if field == "owner_id" and value and obj.status in (
-                UniversalStatus.new,
-                UniversalStatus.triage,
-            ):
-                object_engine.change_status(
-                    db, obj, UniversalStatus.assigned, changed_by=user.id
-                )
         elif field == "entity_name":
             obj.entity_name = value
             db.add(
@@ -585,12 +650,36 @@ def patch_object(
             )
         else:
             setattr(obj, field, value)
+    if has_estimated and estimated_value is not None and str(estimated_value).strip() != "":
+        from app.services.money_parse import parse_money_inr
+        from app.services.value_priority import set_quoted_value
+
+        parsed_val = parse_money_inr(estimated_value)
+        if parsed_val is None:
+            raise HTTPException(400, "Invalid estimated_value / quoted amount")
+        set_quoted_value(
+            db,
+            obj,
+            parsed_val,
+            changed_by=user.id,
+            reason="api_patch",
+        )
+    # Final guarantee: owning a triage/new item → assigned (wins over stale status in body).
+    if data.get("owner_id") and obj.owner_id and obj.status in (
+        UniversalStatus.new,
+        UniversalStatus.triage,
+    ):
+        object_engine.change_status(
+            db, obj, UniversalStatus.assigned, changed_by=user.id
+        )
     db.commit()
     db.refresh(obj)
+    tag_map = tags_for(db, [obj.id])
     out = _serialize(
         obj,
         classification_categories_for(db, [obj.id]).get(obj.id),
         is_follow_up=follow_up_flags_for(db, [obj.id]).get(obj.id, False),
+        tags=tag_map.get(obj.id, []),
     )
     return enrich_many(db, [obj], [out])[0]
 
@@ -717,25 +806,73 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
-@router.post("/{object_id}/classify", response_model=BusinessObjectOut)
+@router.post("/{object_id}/classify")
 def classify_object(
     object_id: UUID,
     body: ClassifyIn,
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
+    if not is_manager(user):
+        raise HTTPException(403, "Members cannot change classification")
     obj = db.get(BusinessObject, object_id)
     if not obj or not user_can_view_object(db, user, obj):
         raise HTTPException(404, "Not found")
-    apply_manual_classification(
-        db, obj, body.classification_category, changed_by=user.id
+    category = normalize_category(body.classification_category)
+    result = apply_manual_classification(db, obj, category, changed_by=user.id)
+    db.commit()
+    if isinstance(result, dict) and result.get("status") == "ignored":
+        return {"ok": True, **result}
+    db.refresh(obj)
+    tag_map = tags_for(db, [obj.id])
+    return _serialize(
+        obj,
+        classification_categories_for(db, [obj.id]).get(obj.id),
+        is_follow_up=follow_up_flags_for(db, [obj.id]).get(obj.id, False),
+        tags=tag_map.get(obj.id, []),
+    )
+
+
+@router.put("/{object_id}/tags", response_model=BusinessObjectOut)
+def set_tags(
+    object_id: UUID,
+    body: ObjectTagsIn,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    if not is_manager(user):
+        raise HTTPException(403, "Members cannot change tags")
+    obj = db.get(BusinessObject, object_id)
+    if not obj or not user_can_view_object(db, user, obj):
+        raise HTTPException(404, "Not found")
+    before = set(tags_for(db, [obj.id]).get(obj.id, []))
+    keys = set_object_tags(db, obj.id, body.tag_keys, changed_by=user.id)
+    if ("follow_up" in before) != ("follow_up" in keys):
+        from app.services.thread_phase2 import sync_dated_follow_up
+
+        sync_dated_follow_up(db, obj, enabled="follow_up" in keys, changed_by=user.id)
+    db.add(
+        Activity(
+            object_id=obj.id,
+            user_id=user.id,
+            activity_type=ActivityType.note,
+            source_type_val=SourceType.manual,
+            description=f"Tags set to: {', '.join(keys) if keys else '(none)'}",
+            ai_interpretation={
+                "tags": keys,
+                "reason": "manual",
+                # Clears / sets legacy follow_up so un-tag sticks after older activities.
+                "tag_update": {"follow_up": "follow_up" in keys},
+            },
+        )
     )
     db.commit()
     db.refresh(obj)
     return _serialize(
         obj,
         classification_categories_for(db, [obj.id]).get(obj.id),
-        is_follow_up=follow_up_flags_for(db, [obj.id]).get(obj.id, False),
+        is_follow_up="follow_up" in keys,
+        tags=keys,
     )
 
 
@@ -746,25 +883,30 @@ def set_follow_up(
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
+    """Back-compat toggle for the follow_up tag. Clearing the tag clears the dated follow-up."""
+    if not is_manager(user):
+        raise HTTPException(403, "Members cannot change follow-up tags")
     obj = db.get(BusinessObject, object_id)
     if not obj or not user_can_view_object(db, user, obj):
         raise HTTPException(404, "Not found")
-    db.add(
-        Activity(
-            object_id=obj.id,
-            user_id=user.id,
-            activity_type=ActivityType.note,
-            source_type_val=SourceType.manual,
-            description="Follow-up tag set" if body.enabled else "Follow-up tag cleared",
-            ai_interpretation={"tag_update": {"follow_up": body.enabled}, "reason": "manual"},
-        )
+    from app.services.quotation_follow_up import set_follow_up_tag
+
+    set_follow_up_tag(
+        db,
+        obj,
+        enabled=body.enabled,
+        reason="manual",
+        changed_by=user.id,
+        source=SourceType.manual,
     )
+    keys = tags_for(db, [obj.id]).get(obj.id, [])
     db.commit()
     db.refresh(obj)
     return _serialize(
         obj,
         classification_categories_for(db, [obj.id]).get(obj.id),
         is_follow_up=body.enabled,
+        tags=keys,
     )
 
 
@@ -775,25 +917,31 @@ def mark_quotation_sent_endpoint(
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
-    """Mark RFQ quotation as sent → waiting_external. Silence job may later set follow-up."""
+    """Mark RFQ / Quotations quotation as sent → waiting_external."""
+    if not is_manager(user):
+        raise HTTPException(403, "Members cannot mark quotation sent")
     obj = db.get(BusinessObject, object_id)
     if not obj or not user_can_view_object(db, user, obj):
         raise HTTPException(404, "Not found")
-    if obj.object_type != ObjectType.rfq:
+    if not is_quotations_object(db, obj):
         raise HTTPException(400, "Quotation sent applies only to RFQ / Quotations objects")
     body = body or QuotationSentIn()
-    mark_quotation_sent(
+    ok = mark_quotation_sent(
         db,
         obj,
         sent_at=body.sent_at,
         source="manual",
         changed_by=user.id,
     )
+    if not ok:
+        raise HTTPException(400, "Quotation sent applies only to RFQ / Quotations objects")
     db.commit()
     db.refresh(obj)
+    tag_map = tags_for(db, [obj.id])
     out = _serialize(
         obj,
         classification_categories_for(db, [obj.id]).get(obj.id),
         is_follow_up=follow_up_flags_for(db, [obj.id]).get(obj.id, False),
+        tags=tag_map.get(obj.id, []),
     )
     return enrich_many(db, [obj], [out])[0]

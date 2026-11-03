@@ -11,6 +11,11 @@ class ObjectType(str, enum.Enum):
     event = "event"
     information = "information"
     task = "task"
+    # Promoted from information (category-first → real engine types)
+    purchase_order = "purchase_order"
+    purchase = "purchase"
+    finance_accounts = "finance_accounts"
+    engineering = "engineering"
 
 
 class UniversalStatus(str, enum.Enum):

@@ -22,7 +22,11 @@ Gmail (server-side, N mailboxes)
   → 8. Extract        (AIService.extract → structured JSON)
   → 9. Apply          (application layer: create/update business_object, gated by confidence)
   → 10. Activity+audit (EMAIL_RECEIVED activity; ai_extraction rows)
-  → 11. Route         (routing_rule → suggested owner/priority)
+  → 11. Route         (routing_rule → suggested owner/priority; then an
+                      owner-assignment rule fills an empty owner from the
+                      classifier label, e.g. FINANCE_ACCOUNTS → accounts.
+                      Saving a rule also fills existing unowned objects
+                      in that category.)
   → 12. Surface       (Triage / Work List / Control Tower / Thread)
 ```
 
@@ -100,22 +104,44 @@ MEETING                → meeting
 EVENT / EXHIBITION     → event
 INFORMATION            → information
 PUBLICATIONS           → information (industry magazines / newsletters / journals)
-INVOICE / COMMERCIAL   → information (Phase: payment object later)
-PURCHASE               → information (Phase: purchase object later)
-ENGINEERING            → information / task
-PROJECT                → information (Phase: project object later)
+INVOICE / FINANCE_ACCOUNTS / COMMERCIAL → finance_accounts
+PURCHASE               → purchase
+PURCHASE_ORDER         → purchase_order
+ENGINEERING / PROJECT  → engineering
 COMPLAINT              → service_request (flagged)
 INTERNAL               → usually ignored or information
-PERSONAL / IRRELEVANT  → ignored (never an object)
+PERSONAL / IRRELEVANT  → ignored (never an object; AI may emit)
+IGNORE                 → ignored (never an object; **manual only** — human dismiss)
+DUBIOUS                → information (**manual only** — parks uncertain mail for review)
 UNKNOWN                → Needs Review
 ```
 
+Category-first identity: denormalize `primary_category` + `summary_family` on
+`business_object`; Work List / Thread show the classifier label as the primary type
+signal. Codes: `PO-` / `PUR-` / `INV-` / `FIN-` / `ENG-` from category or engine type.
+Promoted types (`purchase_order`, `purchase`, `finance_accounts`, `engineering`) are
+actionable (Unowned / Control Tower).
+
+
+`IGNORE` and `DUBIOUS` are not classifier outputs. Operators assign them in Triage /
+Work List. `IGNORE` permanently drops an email and its Gmail/object chain from Triage,
+Work, and My Work (`processing_state=ignored`, linked BO cancelled). `DUBIOUS` keeps the
+object in the Work List under the **Dubious** tab for human follow-up. AI must use
+`PERSONAL` / `IRRELEVANT` when auto-dismissing, or `UNKNOWN` when unsure; model
+`IGNORE` / `DUBIOUS` are remapped to `UNKNOWN`.
+
 Work List type tabs group categories, not object types: Quotations=`RFQ`+`INQUIRY`;
 Service=`SERVICE_REQUEST`+`COMPLAINT`; Suppliers=`SUPPLIER_QUOTATION`+`SUPPLIER_COMMUNICATION`+`PURCHASE`;
-Customer=`CUSTOMER_COMMUNICATION`+`COMMERCIAL`+`INVOICE`; Project Mgmt=`PROJECT`+`ENGINEERING`;
+Customer=`CUSTOMER_COMMUNICATION`+`COMMERCIAL`; Finance / Accounts=`FINANCE_ACCOUNTS`+`INVOICE`;
+Purchase Orders=`PURCHASE_ORDER`;
+Project Mgmt=`PROJECT`+`ENGINEERING`;
 Meetings & Events=`MEETING`+`EVENT`+`EXHIBITION`; Publications=`PUBLICATIONS`;
-Information=`INFORMATION`+`INTERNAL`.
-Follow-up is a tag on any item, not a category.
+Information=`INFORMATION`+`INTERNAL`; Dubious=`DUBIOUS`.
+Follow-up is a tag on any item, not a category. Additional operator tags
+(e.g. Strategic, Prospect) are admin-managed (`operator_label` kind=tag) and
+assigned on the object; they do not affect classification. Manual categories
+beyond the AI taxonomy are admin-managed (`operator_label` kind=category) and
+appear in Triage/Work classify dropdowns.
 
 
 Classification is **probabilistic** — the model returns a ranked distribution, not a single
@@ -156,10 +182,17 @@ All methods:
 | `0.80 – 0.95` | Create as **suggested**; requires human confirm in Triage |
 | `< 0.80` | **Needs Review** queue; human classifies |
 
+**Classification nudge rules** (Admin): when the AI category already matches a rule, confidence
+is ≥ the rule’s `min_confidence` (often `0.80`), and the email was seen in the rule’s mailbox
+(e.g. `accounts@…` + `FINANCE_ACCOUNTS`), the gate is promoted **Suggested → Pre-confirmed**.
+Rules corroborate; they never invent or override the classifier label. Triage bucketing
+re-checks active rules so existing Suggested backlog moves without reclassify.
+
 Per-**field** extraction also carries confidence (stored in `ai_extraction`). A field below
 threshold is shown as a suggestion in the Thread, not written as fact. Thresholds are config
 values, tunable as accuracy is measured. Nothing the AI produces becomes the record of
-truth without either clearing the auto threshold or a human confirming it.
+truth without either clearing the auto threshold, a matching classification rule, or a human
+confirming it.
 
 ---
 

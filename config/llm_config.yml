@@ -13,20 +13,91 @@
 #   groq/meta-llama/llama-4-scout-17b-16e-instruct
 
 tasks:
-  # Fast / cheap path for high-volume inbound classification
+  # Fast / cheap path for high-volume inbound classification.
+  # Prefer Groq free; when free-tier would block, overflow to Gemini Flash-Lite (paid, cheap).
+  # provider stays litellm until a labelled shadow sample clears 90% (see jev_shadow).
+  # Set provider: jev only after scripts/shadow_jev_classify.py recommends the switch.
+  # shadow_jev: true logs a side-by-side Jev call but the confidence gate still uses this model.
   classify:
     model: groq/qwen/qwen3.8-27b
+    provider: litellm
+    shadow_jev: false
     temperature: 0
-  # Stronger model for structured field extraction
+    # Overflow when Groq free-tier has no slot within fallback_wait_seconds.
+    # Requires GEMINI_API_KEY in .env. model_ref records which provider ran.
+    # Gemini 3+ needs temperature ~= 1.0 (0.0 can hang / loop per LiteLLM warning).
+    fallback_model: gemini/gemini-3.1-flash-lite
+    fallback_temperature: 1.0
+    fallback_on: groq_rate_limit
+    fallback_wait_seconds: 3
+    # prompt_cache: explicit Gemini cachedContents (paid storage). Off by default —
+    # free/new projects often have TotalCachedContentStorageTokensPerModel*=0.
+    # Gemini 3.x still gets *implicit* prefix caching when system prompt is stable.
+    prompt_cache: false
+    prompt_cache_ttl: "3600s"
+  # Prefer Groq free; overflow to Gemini 3.8 Flash (stronger than classify's Flash-Lite).
   extract:
     model: groq/openai/gpt-oss-120b
     temperature: 0
+    fallback_model: gemini/gemini-3.8-flash
+    fallback_temperature: 1.0
+    fallback_on: groq_rate_limit
+    fallback_wait_seconds: 3
   summarize:
     model: groq/openai/gpt-oss-120b
     temperature: 0
+    fallback_model: gemini/gemini-3.8-flash
+    fallback_temperature: 1.0
+    fallback_on: groq_rate_limit
+    fallback_wait_seconds: 3
   parse_enrichment:
     model: groq/openai/gpt-oss-120b
     temperature: 0
+    fallback_model: gemini/gemini-3.8-flash
+    fallback_temperature: 1.0
+    fallback_on: groq_rate_limit
+    fallback_wait_seconds: 3
   extract_commitments:
     model: groq/openai/gpt-oss-120b
     temperature: 0
+
+# Jev decision API (classification only). Extract / summarize / enrichment stay on the chat models above.
+# Pin jev-1.13.0 so confidence thresholds do not drift. Not routed through the Groq rate limiter.
+jev:
+  model: jev-1.13.0
+  endpoint: https://jevtypesafeai.com/api/v1/decide
+  noul_threshold: 0.7
+  max_body_chars: 4000
+
+# Applied only when GROQ_FREE=true in .env.
+# Keys are LiteLLM ids without the "groq/" prefix (match Groq console model ids).
+# Update these numbers if Groq changes free-tier quotas — no code change needed.
+# safety_factor: use slightly under published caps to leave headroom for estimate error.
+# Spacing is max(60/rpm, 60*estimated_tokens/tpm), per API key.
+# GROQ_API_KEY + GROQ_API_KEY1 each get their own buckets (~2× throughput).
+# 30 RPM alone is one call every ~2s. The classifier prompt is ~7k tokens against
+# an 8k TPM cap, so classify is about one request per minute per key.
+groq_rate_limits:
+  safety_factor: 0.9
+  max_wait_seconds: 90
+  defaults:
+    rpm: 30
+    rpd: 1000
+    tpm: 8000
+    tpd: 200000
+  models:
+    qwen/qwen3.8-27b:
+      rpm: 30
+      rpd: 1000
+      tpm: 8000
+      tpd: 200000
+    openai/gpt-oss-120b:
+      rpm: 30
+      rpd: 1000
+      tpm: 8000
+      tpd: 200000
+    openai/gpt-oss-20b:
+      rpm: 30
+      rpd: 1000
+      tpm: 8000
+      tpd: 200000

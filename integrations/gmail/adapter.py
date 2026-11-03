@@ -5,11 +5,15 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
 GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+
+# Second element of get_message(): None = success, else failure class for retry logic.
+GmailFetchError = Literal["not_found", "transient"]
+GmailFetchResult = tuple[dict[str, Any] | None, GmailFetchError | None]
 
 
 class GmailAdapter(ABC):
@@ -22,8 +26,11 @@ class GmailAdapter(ABC):
         """Return (gmail_message_ids, new_history_id) for incremental pull."""
 
     @abstractmethod
-    def get_message(self, mailbox: str, message_id: str) -> dict[str, Any] | None:
-        """Fetch a full message payload (Gmail API format=full)."""
+    def get_message(self, mailbox: str, message_id: str) -> GmailFetchResult:
+        """Fetch a full message payload (Gmail API format=full).
+
+        Returns (message, None) on success, or (None, "not_found"|"transient") on failure.
+        """
 
     @abstractmethod
     def get_attachment(self, mailbox: str, message_id: str, attachment_id: str) -> bytes:
@@ -39,8 +46,8 @@ class NullGmailAdapter(GmailAdapter):
         logger.warning("Gmail credentials missing; skipping list for %s", mailbox)
         return [], history_id
 
-    def get_message(self, mailbox: str, message_id: str) -> dict[str, Any] | None:
-        return None
+    def get_message(self, mailbox: str, message_id: str) -> GmailFetchResult:
+        return None, "transient"
 
     def get_attachment(self, mailbox: str, message_id: str, attachment_id: str) -> bytes:
         return b""
@@ -170,18 +177,35 @@ class WorkspaceGmailAdapter(GmailAdapter):
                 unique.append(mid)
         return unique, new_history_id
 
-    def get_message(self, mailbox: str, message_id: str) -> dict[str, Any] | None:
+    def get_message(self, mailbox: str, message_id: str) -> GmailFetchResult:
+        from googleapiclient.errors import HttpError
+
         try:
             service = self._service(mailbox)
-            return (
+            msg = (
                 service.users()
                 .messages()
                 .get(userId="me", id=message_id, format="full")
                 .execute()
             )
+            return msg, None
+        except HttpError as exc:
+            status = exc.resp.status if exc.resp is not None else None
+            if status == 404:
+                logger.info(
+                    "Gmail get_message not_found %s/%s", mailbox, message_id
+                )
+                return None, "not_found"
+            logger.exception(
+                "Gmail get_message transient HttpError %s/%s status=%s",
+                mailbox,
+                message_id,
+                status,
+            )
+            return None, "transient"
         except Exception:
             logger.exception("Gmail get_message failed %s/%s", mailbox, message_id)
-            return None
+            return None, "transient"
 
     def get_attachment(self, mailbox: str, message_id: str, attachment_id: str) -> bytes:
         import base64

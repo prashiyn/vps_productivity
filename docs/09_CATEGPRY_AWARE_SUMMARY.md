@@ -181,8 +181,10 @@ EXHIBITION
 INFORMATION
 PUBLICATIONS
 INVOICE
+FINANCE_ACCOUNTS
 COMMERCIAL
 PURCHASE
+PURCHASE_ORDER
 ENGINEERING
 PROJECT
 COMPLAINT
@@ -210,6 +212,8 @@ Implement a single authoritative mapping in `backend/app/ai/summary_families.py`
 | `engineering_project` | `engineering_project.txt` |
 | `meeting_events` | `meeting_events.txt` |
 | `supplier_procurement` | `supplier_procurement.txt` |
+| `finance_accounts` | `finance_accounts.txt` |
+| `purchase_order` | `purchase_order.txt` |
 | `information_internal` | `information_internal.txt` |
 | `personal_irrelevant_unknown` | `personal_irrelevant_unknown.txt` |
 
@@ -233,7 +237,11 @@ SUMMARY_FAMILY_MAP = {
     "SUPPLIER_QUOTATION": "supplier_procurement",
     "SUPPLIER_COMMUNICATION": "supplier_procurement",
     "PURCHASE": "supplier_procurement",
-    "INVOICE": "supplier_procurement",
+
+    "PURCHASE_ORDER": "purchase_order",
+
+    "INVOICE": "finance_accounts",
+    "FINANCE_ACCOUNTS": "finance_accounts",
 
     "INFORMATION": "information_internal",
     "PUBLICATIONS": "information_internal",
@@ -247,6 +255,11 @@ SUMMARY_FAMILY_MAP = {
 
 Shared layers: `summarizer_base_prompt.txt` + JSON contract from
 `production_structure_summarizer.txt` (from `OUTPUT FORMAT` onward).
+
+Authoritative finance/accounts family body: `docs/11_FINANCE_ACCOUNTS.md`
+(mirrored in `backend/app/ai/prompts/finance_accounts.txt`).
+Authoritative purchase-order family body: `docs/12-PURCHASE_ORDER.md`
+(mirrored in `backend/app/ai/prompts/purchase_order.txt`).
 Unused on disk (do not load): `summarizer.txt`, `suplier_procurement.txt` (typo duplicate).
 
 Note: docs/08 originally referenced `EMAIL_CLASSIFICATION_PROMPT.md`; that file was not
@@ -1401,7 +1414,11 @@ INTERNAL                → information_internal
 SUPPLIER_QUOTATION      → supplier_procurement
 SUPPLIER_COMMUNICATION  → supplier_procurement
 PURCHASE                → supplier_procurement
-INVOICE                 → supplier_procurement
+
+PURCHASE_ORDER          → purchase_order
+
+INVOICE                 → finance_accounts
+FINANCE_ACCOUNTS        → finance_accounts
 ```
 
 So the complete mapping looks as below
@@ -1420,7 +1437,13 @@ supplier_procurement.txt
     SUPPLIER_QUOTATION
     SUPPLIER_COMMUNICATION
     PURCHASE
+
+purchase_order.txt
+    PURCHASE_ORDER
+
+finance_accounts.txt
     INVOICE
+    FINANCE_ACCOUNTS
 
 engineering_project.txt
     ENGINEERING

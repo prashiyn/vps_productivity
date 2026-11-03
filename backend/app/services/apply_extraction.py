@@ -24,6 +24,7 @@ from app.models.enums import (
     TriageState,
     UniversalStatus,
 )
+from app.ai.summary_families import resolve_summary_family
 from app.schemas.ai_contracts import (
     CATEGORY_TO_OBJECT_TYPE,
     CLASSIFIER_VERSION,
@@ -34,10 +35,16 @@ from app.schemas.ai_contracts import (
     ThreadContext,
     ThreadSummaryResult,
 )
+from app.services.classification_rules import (
+    mailboxes_for_raw,
+    maybe_promote_gate,
+    rule_id_str,
+)
+from app.services.email_body_clean import body_text_for_ai
 from app.services.confidence_gate import GateOutcome, gate_confidence
 from app.services.entity_resolution import resolve_entities
 from app.services.object_documents import document_ids_from_attachments, link_documents_for_raw_email
-from app.services.object_engine import create_business_object
+from app.services.object_engine import DETAILS_CLS, create_business_object, write_audit
 from app.services.quotation_follow_up import (
     handle_external_reply_after_quote,
     maybe_detect_quotation_sent_from_email,
@@ -46,6 +53,39 @@ from app.services.quotation_follow_up import (
 logger = logging.getLogger(__name__)
 
 TERMINAL_PROCESSING = frozenset({"classified", "linked", "ignored"})
+
+
+def _gate_fields(outcome: GateOutcome, promoted_rule: Any | None = None) -> dict[str, Any]:
+    fields: dict[str, Any] = {"gate": outcome.value}
+    if promoted_rule is not None:
+        fields["gate_promoted_by_rule"] = rule_id_str(promoted_rule)
+        fields["gate_promoted_by_rule_name"] = getattr(promoted_rule, "name", None)
+    return fields
+
+
+class TransientLLMError(Exception):
+    """Rate-limit / network blips — Celery should retry without parking as terminal error."""
+
+
+def _is_transient_llm_error(exc: BaseException) -> bool:
+    name = type(exc).__name__
+    text = str(exc).lower()
+    if name in {"RateLimitError", "ServiceUnavailableError", "APIConnectionError", "Timeout"}:
+        return True
+    markers = (
+        "ratelimit",
+        "rate_limit",
+        "rate limit",
+        "too many requests",
+        "429",
+        "tpm",
+        "tokens per minute",
+        "network is unreachable",
+        "connection reset",
+        "temporarily unavailable",
+        "timeout",
+    )
+    return any(m in text for m in markers)
 
 
 def apply_classification_and_extraction(
@@ -103,6 +143,12 @@ def apply_classification_and_extraction(
     try:
         classification = ai.classify(email_ctx)
     except Exception as exc:
+        if _is_transient_llm_error(exc):
+            # Keep pending so a retry can continue; do not park as terminal error.
+            logger.warning("classify transient failure for %s: %s", raw.id, exc)
+            raw.processing_state = "pending"
+            db.commit()
+            raise TransientLLMError(str(exc)) from exc
         logger.exception("classify failed for %s", raw.id)
         raw.processing_state = "error"
         raw.triage_state = TriageState.needs_review
@@ -116,6 +162,14 @@ def apply_classification_and_extraction(
 
     category = classification.primary_category
     outcome = gate_confidence(float(classification.confidence))
+    mailboxes = mailboxes_for_raw(db, raw)
+    outcome, promoted_rule = maybe_promote_gate(
+        db,
+        outcome=outcome,
+        category=category,
+        confidence=float(classification.confidence),
+        mailboxes=mailboxes,
+    )
 
     extraction: ExtractionResult | None = None
     if category not in IGNORE_CATEGORIES:
@@ -142,6 +196,7 @@ def apply_classification_and_extraction(
                 field_threshold,
                 ai,
                 entity,
+                promoted_rule=promoted_rule,
             )
 
     if category in IGNORE_CATEGORIES:
@@ -167,7 +222,15 @@ def apply_classification_and_extraction(
     existing = _find_thread_object(db, raw)
     if existing is not None:
         return _attach_to_existing(
-            db, raw, existing, classification, extraction, outcome, field_threshold, ai
+            db,
+            raw,
+            existing,
+            classification,
+            extraction,
+            outcome,
+            field_threshold,
+            ai,
+            promoted_rule=promoted_rule,
         )
 
     object_type_str = CATEGORY_TO_OBJECT_TYPE.get(category)
@@ -192,11 +255,35 @@ def apply_classification_and_extraction(
             "object_id": str(raw.object_id) if raw.object_id else None,
         }
 
+    # Serialize create for this conversation so concurrent workers cannot open a
+    # second BO for the same (mailbox, gmail_thread_id) / email_thread (docs/06).
+    from app.services.conversation_dedupe import lock_conversation_creates
+
+    if lock_conversation_creates(db, raw):
+        existing = _find_thread_object(db, raw)
+        if existing is not None:
+            return _attach_to_existing(
+                db,
+                raw,
+                existing,
+                classification,
+                extraction,
+                outcome,
+                field_threshold,
+                ai,
+                promoted_rule=promoted_rule,
+            )
+
     object_type = ObjectType(object_type_str)
     title, details, due_at, due_inferred, priority, next_action, summary, est_value = (
         _materialize_from_extraction(raw, extraction, field_threshold)
     )
 
+    summary_family = None
+    try:
+        summary_family = resolve_summary_family(category)
+    except ValueError:
+        summary_family = None
     obj = create_business_object(
         db,
         object_type=object_type,
@@ -213,6 +300,8 @@ def apply_classification_and_extraction(
         details=details,
         ai_confidence=Decimal(str(round(float(classification.confidence), 3))),
         ai_summary=summary,
+        primary_category=category,
+        summary_family=summary_family,
     )
     if entity.contact_id:
         obj.primary_contact_id = entity.contact_id
@@ -222,6 +311,9 @@ def apply_classification_and_extraction(
     _apply_classification_fields(db, obj, classification)
 
     apply_routing_rule(db, obj, raw, object_type)
+    from app.services.owner_assignment import apply_owner_assignment_rule
+
+    apply_owner_assignment_rule(db, obj)
 
     activity = Activity(
         object_id=obj.id,
@@ -235,7 +327,7 @@ def apply_classification_and_extraction(
         ai_interpretation={
             "classification": classification.model_dump(mode="json"),
             "extraction": extraction.model_dump(mode="json") if extraction else None,
-            "gate": outcome.value,
+            **_gate_fields(outcome, promoted_rule),
             "entity_resolution": {
                 "organization_id": str(entity.organization_id) if entity.organization_id else None,
                 "contact_id": str(entity.contact_id) if entity.contact_id else None,
@@ -281,6 +373,7 @@ def apply_classification_and_extraction(
     return {
         "status": "ok",
         "gate": outcome.value,
+        "gate_promoted_by_rule": rule_id_str(promoted_rule),
         "category": category,
         "confidence": classification.confidence,
         "raw_email_id": str(raw.id),
@@ -377,6 +470,17 @@ def _apply_classification_fields(
     obj.classifier_version = classification.classifier_version or CLASSIFIER_VERSION
     obj.classified_at = datetime.now(timezone.utc)
     obj.ai_confidence = Decimal(str(round(float(classification.confidence), 3)))
+    category = (classification.primary_category or "").strip().upper().replace(" ", "_")
+    # Do not clobber a known category with UNKNOWN on thread replies / weak reclassifies.
+    if category and category != "FOLLOW_UP":
+        if category == "UNKNOWN" and obj.primary_category:
+            pass
+        else:
+            obj.primary_category = category
+            try:
+                obj.summary_family = resolve_summary_family(category)
+            except ValueError:
+                obj.summary_family = None
 
 
 def _build_thread_context(
@@ -411,12 +515,13 @@ def _build_thread_context(
                 "date": raw.received_at.isoformat() if raw.received_at else None,
                 "from_email": raw.from_email,
                 "subject": raw.subject,
-                "body": (raw.body_text or "")[:4000],
+                "body": (body_text_for_ai(raw.body_text) or "")[:4000],
             }
         ],
         recent_activities=["email_received"],
         email_snippets=[
-            f"From: {raw.from_email}\nSubject: {raw.subject}\n{(raw.body_text or '')[:3000]}"
+            f"From: {raw.from_email}\nSubject: {raw.subject}\n"
+            f"{(body_text_for_ai(raw.body_text) or '')[:3000]}"
         ],
     )
 
@@ -518,6 +623,8 @@ def _update_existing_object(
     field_threshold: float,
     ai: AIService,
     entity: Any,
+    *,
+    promoted_rule: Any | None = None,
 ) -> dict[str, Any]:
     """Force reclassify: update BO + activity in place; do not create a second object."""
     category = classification.primary_category
@@ -527,7 +634,25 @@ def _update_existing_object(
     )
 
     if object_type_str and outcome != GateOutcome.needs_review and category != "UNKNOWN":
-        # Keep existing object_type/code; refresh soft fields from latest extraction.
+        new_type = ObjectType(object_type_str)
+        # Align engine type with classification (keep object code). Historical
+        # reclassify left type stale, which broke Quotations actions like
+        # "Mark quotation sent" on INF-* rows labelled RFQ/INQUIRY.
+        if obj.object_type != new_type:
+            previous = obj.object_type
+            details_cls = DETAILS_CLS[new_type]
+            if db.get(details_cls, obj.id) is None:
+                db.add(details_cls(object_id=obj.id))
+            obj.object_type = new_type
+            write_audit(
+                db,
+                entity="business_object",
+                entity_id=obj.id,
+                field="object_type",
+                old=previous.value,
+                new=new_type.value,
+                reason="reclassify",
+            )
         if title:
             obj.title = title
         if summary:
@@ -556,7 +681,7 @@ def _update_existing_object(
         ai_interpretation={
             "classification": classification.model_dump(mode="json"),
             "extraction": extraction.model_dump(mode="json") if extraction else None,
-            "gate": outcome.value,
+            **_gate_fields(outcome, promoted_rule),
             "reclassify": True,
         },
     )
@@ -596,6 +721,7 @@ def _update_existing_object(
     return {
         "status": "updated",
         "gate": outcome.value,
+        "gate_promoted_by_rule": rule_id_str(promoted_rule),
         "category": category,
         "confidence": classification.confidence,
         "raw_email_id": str(raw.id),
@@ -614,12 +740,14 @@ def _attach_to_existing(
     outcome: GateOutcome,
     field_threshold: float,
     ai: AIService | None = None,
+    *,
+    promoted_rule: Any | None = None,
 ) -> dict[str, Any]:
     follow_tag = bool(classification.is_follow_up)
     interp: dict[str, Any] = {
         "classification": classification.model_dump(mode="json"),
         "extraction": extraction.model_dump(mode="json") if extraction else None,
-        "gate": outcome.value,
+        **_gate_fields(outcome, promoted_rule),
         "linked_as": "thread_reply",
     }
     if follow_tag:
@@ -682,21 +810,64 @@ def _attach_to_existing(
 
 
 def _find_thread_object(db: Session, raw: RawEmail) -> BusinessObject | None:
-    if raw.thread_id is None:
-        return None
-    sibling = db.execute(
-        select(RawEmail)
-        .where(
-            RawEmail.thread_id == raw.thread_id,
-            RawEmail.object_id.is_not(None),
-            RawEmail.id != raw.id,
+    """Find an existing BO for this conversation (RFC / Gmail / near-duplicate).
+
+    Same Gmail threadId (mailbox-local) must not create a second object when the
+    sender resends/edits without In-Reply-To (docs/01, docs/06). Soft create-gate
+    also attaches near-duplicates (same from + distinctive subject + body fingerprint).
+    """
+    from app.models.activity import RawEmailMailbox
+    from app.services.conversation_dedupe import find_near_duplicate_object
+
+    if raw.thread_id is not None:
+        sibling = db.execute(
+            select(RawEmail)
+            .where(
+                RawEmail.thread_id == raw.thread_id,
+                RawEmail.object_id.is_not(None),
+                RawEmail.id != raw.id,
+            )
+            .order_by(RawEmail.received_at.asc().nulls_last())
+            .limit(1)
+        ).scalar_one_or_none()
+        if sibling and sibling.object_id:
+            return db.get(BusinessObject, sibling.object_id)
+
+    gmail_thread_ids = list(
+        db.execute(
+            select(RawEmailMailbox.gmail_thread_id).where(
+                RawEmailMailbox.raw_email_id == raw.id,
+                RawEmailMailbox.gmail_thread_id.is_not(None),
+            )
         )
-        .order_by(RawEmail.received_at.asc().nulls_last())
-        .limit(1)
-    ).scalar_one_or_none()
-    if sibling and sibling.object_id:
-        return db.get(BusinessObject, sibling.object_id)
-    return None
+        .scalars()
+        .all()
+    )
+    if gmail_thread_ids:
+        sibling = db.execute(
+            select(RawEmail)
+            .join(RawEmailMailbox, RawEmailMailbox.raw_email_id == RawEmail.id)
+            .where(
+                RawEmailMailbox.gmail_thread_id.in_(gmail_thread_ids),
+                RawEmail.object_id.is_not(None),
+                RawEmail.id != raw.id,
+            )
+            .order_by(RawEmail.received_at.asc().nulls_last())
+            .limit(1)
+        ).scalar_one_or_none()
+        if sibling and sibling.object_id:
+            return db.get(BusinessObject, sibling.object_id)
+
+    # Soft create-gate: near-duplicate (from + subject + body fingerprint).
+    near = find_near_duplicate_object(db, raw)
+    if near is not None:
+        return near
+
+    # Reply / subject coalescing: "Re: PO for Hinges" → existing "PO for Hinges" object
+    # even when RFC/Gmail thread ids differ (different parties, forwarded chains).
+    from app.services.conversation_dedupe import find_subject_thread_object
+
+    return find_subject_thread_object(db, raw)
 
 
 def _build_email_context(raw: RawEmail, entity: Any) -> EmailContext:
@@ -725,7 +896,7 @@ def _build_email_context(raw: RawEmail, entity: Any) -> EmailContext:
         from_email=raw.from_email,
         to_emails=list(raw.to_emails or []),
         cc_emails=list(raw.cc_emails or []),
-        body_text=raw.body_text,
+        body_text=body_text_for_ai(raw.body_text),
         received_at=raw.received_at,
         attachment_names=attachment_names,
         organization_hint=org_hint,

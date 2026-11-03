@@ -29,6 +29,19 @@ export async function apiSend<T>(
   return res.json() as Promise<T>;
 }
 
+/** Multipart upload (do not set Content-Type — browser sets the boundary). */
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const res = await fetch(`${API}${path}`, {
+    method: "POST",
+    credentials: "include",
+    body: formData,
+  });
+  if (!res.ok) {
+    throw new Error(`API ${res.status}: ${await res.text()}`);
+  }
+  return res.json() as Promise<T>;
+}
+
 /** Download a binary API path (uses session cookie) and trigger a file save. */
 export async function apiDownload(path: string, filename?: string): Promise<void> {
   const res = await fetch(`${API}${path}`, { credentials: "include" });

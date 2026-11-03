@@ -33,6 +33,24 @@ def test_service_request_routes_to_service_complaints():
     assert resolve_summary_family("COMPLAINT") == "service_complaints"
 
 
+def test_finance_accounts_family():
+    assert resolve_summary_family("FINANCE_ACCOUNTS") == "finance_accounts"
+    assert resolve_summary_family("INVOICE") == "finance_accounts"
+    system, family = get_summary_prompt("FINANCE_ACCOUNTS")
+    assert family == "finance_accounts"
+    assert "FINANCE" in system.upper() or "ACCOUNTS" in system.upper()
+    assert "PRODUCTION OUTPUT CONTRACT" in system
+
+
+def test_purchase_order_family():
+    assert resolve_summary_family("PURCHASE_ORDER") == "purchase_order"
+    assert resolve_summary_family("PURCHASE") == "supplier_procurement"
+    system, family = get_summary_prompt("PURCHASE_ORDER")
+    assert family == "purchase_order"
+    assert "PURCHASE ORDER" in system.upper() or "PO" in system.upper()
+    assert "PRODUCTION OUTPUT CONTRACT" in system
+
+
 def test_supplier_and_information_families():
     assert resolve_summary_family("SUPPLIER_QUOTATION") == "supplier_procurement"
     assert resolve_summary_family("INFORMATION") == "information_internal"

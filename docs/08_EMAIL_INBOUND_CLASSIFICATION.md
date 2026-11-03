@@ -120,8 +120,10 @@ EXHIBITION
 INFORMATION
 PUBLICATIONS
 INVOICE
+FINANCE_ACCOUNTS
 COMMERCIAL
 PURCHASE
+PURCHASE_ORDER
 ENGINEERING
 PROJECT
 COMPLAINT
@@ -131,7 +133,18 @@ IRRELEVANT
 UNKNOWN
 ```
 
-Do not add new categories in this change.
+`IGNORE` and `DUBIOUS` are **manual-only** operator labels (not listed for the
+classifier). Humans assign them in Triage / Work. `IGNORE` drops the email + chain
+from all flows; `DUBIOUS` parks uncertain mail on the Work List Dubious tab.
+AI may still emit `PERSONAL` / `IRRELEVANT` for auto-dismiss.
+
+`FINANCE_ACCOUNTS` was added after the v2 classifier freeze; see
+`docs/11_FINANCE_ACCOUNTS.md` and `backend/app/ai/prompts/finance_accounts.txt`.
+`PURCHASE_ORDER` was added similarly; see `docs/12-PURCHASE_ORDER.md` and
+`backend/app/ai/prompts/purchase_order.txt`. Distinguish from `PURCHASE`
+(pre-PO procurement). Both map to object type `information` in MVP.
+New categories require coordinated updates to `CLASSIFICATION_CATEGORIES`,
+`SUMMARY_FAMILY_MAP`, classifier/extractor prompts, and Work List tabs.
 
 ---
 

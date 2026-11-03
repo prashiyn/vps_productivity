@@ -7,6 +7,18 @@ def test_keyword_or():
     assert parse_keyword_dsl("titan | jewelry") == [["titan"], ["jewelry"]]
 
 
+def test_keyword_comma_or_codes():
+    assert parse_keyword_dsl("RFQ-2026-00001, RFQ-2026-00002") == [
+        ["RFQ-2026-00001"],
+        ["RFQ-2026-00002"],
+    ]
+    assert parse_keyword_dsl("RFQ-2026-00001,RFQ-2026-00002,SRV-2026-00003") == [
+        ["RFQ-2026-00001"],
+        ["RFQ-2026-00002"],
+        ["SRV-2026-00003"],
+    ]
+
+
 def test_keyword_and():
     assert parse_keyword_dsl("titan + jewelry") == [["titan", "jewelry"]]
 

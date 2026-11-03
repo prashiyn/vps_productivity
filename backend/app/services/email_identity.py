@@ -108,12 +108,48 @@ def get_header(headers: dict[str, str] | list[dict[str, Any]] | None, name: str)
     return val if val else None
 
 
+def _looks_like_email(addr: str) -> bool:
+    """Reject display-name fragments and group syntax (undisclosed-recipients:;)."""
+    a = addr.strip().lower()
+    if not a or "@" not in a:
+        return False
+    if a.startswith("undisclosed-recipients"):
+        return False
+    local, _, domain = a.partition("@")
+    if not local or not domain:
+        return False
+    # Angle brackets / quotes sometimes leak into addr
+    if any(ch in a for ch in ('"', "<", ">", "(", ")")):
+        return False
+    return True
+
+
+def filter_email_addrs(values: list[str] | None) -> list[str]:
+    """Keep only real email addresses from a stored recipient list."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values or []:
+        if not isinstance(raw, str):
+            continue
+        addr = raw.strip().lower()
+        if not _looks_like_email(addr):
+            continue
+        if addr not in seen:
+            seen.add(addr)
+            out.append(addr)
+    return out
+
+
 def extract_address(value: str | None) -> str | None:
     if not value:
         return None
     _, addr = parseaddr(value)
-    addr = (addr or value).strip().lower()
-    return addr or None
+    addr = (addr or "").strip().lower()
+    if _looks_like_email(addr):
+        return addr
+    # Last resort: whole value if it is already a bare address
+    fallback = value.strip().lower().strip("<>")
+    return fallback if _looks_like_email(fallback) else None
 
 
 def extract_address_list(value: str | None) -> list[str]:
@@ -123,10 +159,49 @@ def extract_address_list(value: str | None) -> list[str]:
     seen: set[str] = set()
     for _, addr in getaddresses([value]):
         addr = (addr or "").strip().lower()
-        if addr and addr not in seen:
-            seen.add(addr)
-            out.append(addr)
+        if not _looks_like_email(addr) or addr in seen:
+            continue
+        seen.add(addr)
+        out.append(addr)
     return out
+
+
+def recipients_from_raw(raw: Any) -> tuple[list[str], list[str]]:
+    """Prefer To/Cc from raw_headers (correct for quoted display names); else stored lists.
+
+    Historical ingest sometimes stored comma-split display names
+    (``Sakthi, Siva``) instead of ``siva.sakthi@…``.
+    """
+    headers = getattr(raw, "raw_headers", None)
+    hm = header_map(headers)
+    if "to" in hm:
+        to_emails = extract_address_list(hm.get("to"))
+    else:
+        to_emails = filter_email_addrs(getattr(raw, "to_emails", None))
+    if "cc" in hm:
+        cc_emails = extract_address_list(hm.get("cc"))
+    else:
+        cc_emails = filter_email_addrs(getattr(raw, "cc_emails", None))
+    return to_emails, cc_emails
+
+
+def repair_raw_recipients(raw: Any) -> bool:
+    """Rewrite ``to_emails`` / ``cc_emails`` from headers when stored values differ.
+
+    Returns True if the row was updated.
+    """
+    to_emails, cc_emails = recipients_from_raw(raw)
+    stored_to = list(getattr(raw, "to_emails", None) or [])
+    stored_cc = list(getattr(raw, "cc_emails", None) or [])
+    changed = False
+    if to_emails != stored_to:
+        raw.to_emails = to_emails
+        changed = True
+    if cc_emails != stored_cc:
+        raw.cc_emails = cc_emails
+        changed = True
+    return changed
+
 
 
 _ORIGINAL_MSG_ID_HEADERS = (

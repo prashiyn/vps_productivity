@@ -23,6 +23,14 @@
 #
 # LLM routing (no secrets): config/llm_config.yml — task → LiteLLM model id.
 # Providers: groq/... (GROQ_API_KEY), gemini/..., anthropic/..., openai/...
+# Free-tier Groq: set GROQ_FREE=1 and keep quotas under groq_rate_limits in llm_config.yml.
+# Optional GROQ_API_KEY1 adds a second free-tier quota (keys rotate / rate-limit separately).
+# Groq→Gemini overflow — needs GEMINI_API_KEY (recreate worker after adding the key):
+#   classify → gemini-3.1-flash-lite; extract/summarize/enrichment → gemini-3.8-flash
+# Gemini 3.x: implicit prefix caching is automatic; set prompt_cache: true only with
+# CachedContent storage quota.
+# Jev (classification only): JEV_API_KEY. Gate stays on the chat model until
+# scripts/shadow_jev_classify.py reports flip_gate=True.
 # Never commit credentials.json.
 
 GOOGLE_APPLICATION_CREDENTIALS=config/credentials.json

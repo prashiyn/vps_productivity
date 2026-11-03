@@ -2,8 +2,10 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, Text, func
-from sqlalchemy.dialects.postgresql import UUID
+from typing import Any
+
+from sqlalchemy import Boolean, Computed, Date, DateTime, ForeignKey, Numeric, Text, func
+from sqlalchemy.dialects.postgresql import TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -72,9 +74,30 @@ class BusinessObject(Base):
     entity_name: Mapped[str | None] = mapped_column(Text)
     classifier_version: Mapped[str | None] = mapped_column(Text)
     classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Denormalized classifier label + summary family (docs/10 §9) — user-facing identity
+    primary_category: Mapped[str | None] = mapped_column(Text)
+    summary_family: Mapped[str | None] = mapped_column(Text)
+
+    # Phase 2 (docs/13): clock for waiting states; dated follow-up owned by a login user.
+    waiting_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    follow_up_note: Mapped[str | None] = mapped_column(Text)
+    follow_up_owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("app_user.id", ondelete="SET NULL")
+    )
 
     estimated_value: Mapped[Decimal | None] = mapped_column(Numeric(16, 2))
     currency: Mapped[str] = mapped_column(Text, default="INR")
+
+    # Generated ALWAYS AS … STORED in Postgres (docs/05); never write from app.
+    search_tsv: Mapped[Any | None] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('simple', coalesce(title,'') || ' ' || "
+            "coalesce(description,'') || ' ' || coalesce(ai_summary,''))",
+            persisted=True,
+        ),
+    )
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

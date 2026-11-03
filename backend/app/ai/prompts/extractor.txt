@@ -812,11 +812,45 @@ severity and missing information.
 
 PURCHASE:
 Prioritize purchase/order information, supplier, quantities, delivery
-and requested procurement action.
+and requested procurement action. Prefer this for pre-PO procurement.
+
+PURCHASE_ORDER:
+Prioritize the actual PO as the commercial/order anchor. Capture only
+explicitly supported facts. Prefer putting PO-specific identifiers in
+extra_fields, for example:
+- po_direction (CUSTOMER_TO_VPS / VPS_TO_SUPPLIER / UNKNOWN)
+- po_number, po_date, po_revision
+- po_type (NEW_MACHINE, SERVICE, SPARES, MATERIAL, etc.)
+- po_status
+- ordered_item / scope / quantity
+- po_value, currency
+- delivery_date / committed_delivery_date
+- payment_terms, advance
+- related_quotation, related_rfq, related_project
+- acknowledgement_status, amendment_summary
+Do not invent PO numbers, values, quantities, or dates. Distinguish
+customer PO vs supplier PO when supported. Do not treat receipt as
+acceptance. Distinguish PO value from invoice value / amount paid.
 
 INVOICE:
 Prioritize invoice-related value, currency, invoice reference and
 requested payment/accounting action.
+
+FINANCE_ACCOUNTS:
+Prioritize financial/accounting state. Capture only explicitly supported
+facts. Prefer putting finance-specific identifiers in extra_fields, for
+example:
+- invoice_number, invoice_date, invoice_due_date
+- po_number
+- amount, amount_paid, amount_outstanding, currency
+- payment_status, approval_status
+- payment_date, receipt_date, transaction_reference, bank_reference
+- tax_amount, gst_amount, tds_amount
+- credit_note_number / debit_note_number when present
+- party (customer/vendor) and payment_terms
+Do not invent or calculate unsupported amounts. Distinguish invoice
+amount vs amount paid vs amount outstanding when all are stated.
+Do not collapse payment requested / initiated / received into one state.
 
 PUBLICATIONS:
 Prioritize publication identity and source. Normally there are no

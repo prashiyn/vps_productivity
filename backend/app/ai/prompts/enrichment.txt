@@ -448,19 +448,18 @@ A logged conversation may provide evidence that the Business Object status has c
 
 Only suggest a status update when the activity provides clear evidence.
 
-Examples:
+When proposing field "status", use ONLY this universal vocabulary:
 
-"Customer has approved the quotation and asked us to proceed."
+new | triage | assigned | in_progress | waiting_internal | waiting_external |
+ready_for_review | ready_to_send | completed | cancelled
 
-→ quotation status may become accepted/approved, according to the application's controlled status vocabulary.
+Do NOT invent labels such as on_hold, hold, paused, blocked, open, done, or closed.
+Map those ideas to the closest universal value (e.g. on hold → waiting_internal;
+waiting on customer → waiting_external; done/closed → completed).
 
-"Supplier has confirmed the PO."
-
-→ purchase status may become order_confirmed.
-
-"Customer says the machine is working normally after the service visit."
-
-→ service status may become resolved, if this constitutes sufficient confirmation under the application's status rules.
+Object-specific sub-status (quotation accepted, PO confirmed, service resolved)
+belongs in a separate field such as type_status / quotation_status / service_status —
+never as inventing a new "status" string.
 
 Do not infer completion merely because someone says an action was attempted.
 
@@ -470,7 +469,7 @@ Example:
 
 Does NOT necessarily mean:
 
-service_status = resolved
+status = completed
 
 unless resolution is confirmed.
 

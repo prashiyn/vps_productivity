@@ -83,7 +83,8 @@ the AI-human feedback loop.
 - **Accept** — confirm classification, owner, due; the object leaves Triage into the work
   queues.
 - **Edit** — correct any field (this is training data — see §7).
-- **Reject / Not business** — dismiss (also training data).
+- **Ignore** — permanently remove this email and its chain from Triage / Work (manual
+  `IGNORE` classification; also training data). Same outcome as historical Reject.
 - **Reassign** — change suggested owner.
 - **Bulk accept** high-confidence items.
 
@@ -112,7 +113,9 @@ Next action · Due · At-risk`.
 - **Quotations** — classification `RFQ`, `INQUIRY`
 - **Service** — `SERVICE_REQUEST`, `COMPLAINT`
 - **Suppliers** — `SUPPLIER_QUOTATION`, `SUPPLIER_COMMUNICATION`, `PURCHASE`
-- **Customer** — `CUSTOMER_COMMUNICATION`, `COMMERCIAL`, `INVOICE`
+- **Customer** — `CUSTOMER_COMMUNICATION`, `COMMERCIAL`
+- **Finance / Accounts** — `FINANCE_ACCOUNTS`, `INVOICE`
+- **Purchase Orders** — `PURCHASE_ORDER`
 - **Project Mgmt** — `PROJECT`, `ENGINEERING`
 - **Meetings & Events** — `MEETING`, `EVENT`, `EXHIBITION`
 - **Publications** — `PUBLICATIONS`
@@ -232,6 +235,9 @@ configure ingestion; manage **assignable owners**.
 - **Assignable owners:** list seeded from `GMAIL_MAILBOXES` (local-part label) plus
   Admin-added people (name + email). Adding someone in Admin and later to
   `GMAIL_MAILBOXES` (or the reverse) **reuses one assignee row** — no duplicate, no error.
+- **Operator labels (manual):** Admin CRUD for *manual categories* (seeded Ignore /
+  Dubious; AI taxonomy stays code-defined) and *manual tags* (seeded Follow-up,
+  Strategic, Prospect). Tags are multi-valued on objects; shown as Work List chips.
 - Gmail ingest settings: which mailboxes (`GMAIL_MAILBOXES` / ingest-config API), pre-AI
   filters.
 - **Ingestion health** and acceptance invariants (pulled / pending / classified / linked /
@@ -294,11 +300,15 @@ Functionally, for every ingested email the system must:
 - Classify into one category with a confidence score, from the taxonomy:
   `RFQ · INQUIRY · SERVICE_REQUEST · SUPPLIER_QUOTATION · SUPPLIER_COMMUNICATION ·
   CUSTOMER_COMMUNICATION · MEETING · EVENT · EXHIBITION · INFORMATION ·
-  PUBLICATIONS · INVOICE/COMMERCIAL · PURCHASE · ENGINEERING · PROJECT ·
+  PUBLICATIONS · INVOICE · FINANCE_ACCOUNTS · COMMERCIAL · PURCHASE · PURCHASE_ORDER ·
+  ENGINEERING · PROJECT ·
   COMPLAINT · INTERNAL · PERSONAL/IRRELEVANT · UNKNOWN`.
   Follow-up is a tag on any item, not a classification.
   PUBLICATIONS = industry magazines/newsletters/journals; INFORMATION = other FYI.
   INQUIRY = early commercial interest; RFQ = formal quote / tender request. Both land on Quotations.
+  FINANCE_ACCOUNTS = finance/accounts operational matter (AR/AP, payments, tax, banking);
+  INVOICE = invoice document exchange without broader accounts execution.
+  PURCHASE = pre-PO procurement; PURCHASE_ORDER = actual PO received from customer or issued by VPS.
 - Detect **intent** (not just category): e.g. "submit quotation by Monday, revised drawing
   attached" → intent `request_for_quotation`, deadline Monday, attachment drawing, priority
   high.

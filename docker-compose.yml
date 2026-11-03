@@ -26,8 +26,15 @@ services:
       timeout: 3s
       retries: 10
 
+  # Local build: quay.io/minio/minio and docker.io/minio/minio no longer pull
+  # publicly (unauthorized / access denied). Existing named volume minio_data
+  # is reused — do NOT run `docker compose down -v` or you will wipe attachments.
   minio:
-    image: quay.io/minio/minio:latest
+    build:
+      context: ./docker/minio
+      dockerfile: Dockerfile
+    image: vps_productivity-minio:local
+    pull_policy: never
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
@@ -59,6 +66,9 @@ services:
       GMAIL_CREDENTIALS_PATH: /app/config/credentials.json
       LLM_CONFIG_PATH: /app/config/llm_config.yml
       BACKEND_CORS_ORIGINS: http://localhost:3010
+      # Host services, reached from the backend container (Linux bridge).
+      RAGFLOW_BASE_URL: http://172.17.0.1:9380
+      OLLAMA_BASE_URL: http://172.17.0.1:11434
     volumes:
       - ./backend:/app/backend
       - ./integrations:/app/integrations
@@ -105,7 +115,7 @@ services:
         condition: service_healthy
       backend:
         condition: service_started
-    command: celery -A workers.celery_app worker --loglevel=info --concurrency=3
+    command: celery -A workers.celery_app worker --loglevel=info --concurrency=2
 
   beat:
     build:
@@ -143,5 +153,7 @@ services:
       - backend
 
 volumes:
+  # Named volumes — persist across restarts. Never delete with `docker compose down -v`
+  # unless you intentionally want to wipe Postgres / MinIO attachment data.
   postgres_data:
   minio_data:

@@ -128,6 +128,36 @@ class RoutingRule(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ClassificationRule(Base):
+    """Promote Suggested → Pre-confirmed when category + mailbox + min confidence match."""
+
+    __tablename__ = "classification_rule"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    match_category: Mapped[str] = mapped_column(Text, nullable=False)
+    match_mailbox: Mapped[str | None] = mapped_column(Text)
+    min_confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3), default=Decimal("0.800"))
+    promote_to: Mapped[str] = mapped_column(Text, default="pre_confirmed")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class OwnerAssignmentRule(Base):
+    """Default owner for a classifier label. Fills owner_id only when it is still empty."""
+
+    __tablename__ = "owner_assignment_rule"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    match_category: Mapped[str] = mapped_column(Text, nullable=False)
+    set_owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("assignee.id", ondelete="SET NULL")
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class EmailThread(Base):
     __tablename__ = "email_thread"
 

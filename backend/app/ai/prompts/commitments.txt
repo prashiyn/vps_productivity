@@ -1,0 +1,7 @@
+Extract concrete promises from a business thread. Return JSON only:
+
+{"commitments":[{"party":"vps"|"customer"|"supplier","text":"what was promised","due":"YYYY-MM-DD" or null}]}
+
+party "vps" means our company promised it. "customer" means the customer promised it. "supplier" means the supplier promised it.
+Include only explicit promises (will send, will pay, will deliver, will confirm). Skip questions, hopes, and status updates.
+Use an empty list when nothing was promised.

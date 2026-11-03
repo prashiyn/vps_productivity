@@ -23,11 +23,15 @@ from app.models.activity import Activity, RawEmail
 from app.models.business_object import BusinessObject
 from app.models.details import RfqDetails
 from app.models.enums import ActivityType, ObjectType, SourceType, UniversalStatus
-from app.services.object_engine import change_status
+from app.schemas.ai_contracts import WORK_LIST_TABS
+from app.services.classification_label import classification_categories_for, follow_up_flags_for
+from app.services.object_engine import change_status, write_audit
 from app.services.party_company import domain_from_email, is_internal_domain
-from app.services.classification_label import follow_up_flags_for
 
 logger = logging.getLogger(__name__)
+
+# Work List "Quotations" preset — category, not object_type (docs/02, docs/06).
+QUOTATIONS_CATEGORIES: frozenset[str] = frozenset(WORK_LIST_TABS["quotations"])
 
 _QUOTE_TEXT_RE = re.compile(
     r"\b("
@@ -105,9 +109,57 @@ def is_internal_email(email: str | None) -> bool:
     return is_internal_domain(domain_from_email(email))
 
 
-def ensure_rfq_details(db: Session, obj: BusinessObject) -> RfqDetails | None:
+def is_quotations_object(db: Session, obj: BusinessObject) -> bool:
+    """True when object belongs on the Quotations work list or is typed as RFQ.
+
+    Reclassify historically kept ``object_type`` while updating the classification
+    label, so many RFQ/INQUIRY threads still have type ``information`` (etc.).
+    Eligibility therefore prefers classification category.
+    """
+    if obj.object_type == ObjectType.rfq:
+        return True
+    cat = classification_categories_for(db, [obj.id]).get(obj.id)
+    return cat in QUOTATIONS_CATEGORIES
+
+
+def align_object_as_rfq(
+    db: Session,
+    obj: BusinessObject,
+    *,
+    changed_by: uuid.UUID | None = None,
+    reason: str = "quotation_sent",
+) -> None:
+    """Ensure engine type is rfq and ``rfq_details`` exists (code unchanged)."""
     if obj.object_type != ObjectType.rfq:
+        previous = obj.object_type
+        obj.object_type = ObjectType.rfq
+        write_audit(
+            db,
+            entity="business_object",
+            entity_id=obj.id,
+            field="object_type",
+            old=previous.value,
+            new=ObjectType.rfq.value,
+            changed_by=changed_by,
+            reason=reason,
+        )
+    details = db.get(RfqDetails, obj.id)
+    if details is None:
+        db.add(RfqDetails(object_id=obj.id))
+        db.flush()
+
+
+def ensure_rfq_details(
+    db: Session,
+    obj: BusinessObject,
+    *,
+    changed_by: uuid.UUID | None = None,
+    reason: str = "quotation_sent",
+) -> RfqDetails | None:
+    """Return rfq_details when this is a Quotations item; align type if needed."""
+    if not is_quotations_object(db, obj):
         return None
+    align_object_as_rfq(db, obj, changed_by=changed_by, reason=reason)
     details = db.get(RfqDetails, obj.id)
     if details is None:
         details = RfqDetails(object_id=obj.id)
@@ -125,6 +177,19 @@ def set_follow_up_tag(
     changed_by: uuid.UUID | None = None,
     source: SourceType = SourceType.system,
 ) -> None:
+    from app.services.classification_label import tags_for
+    from app.services.operator_labels import set_object_tags
+
+    current = set(tags_for(db, [obj.id]).get(obj.id, []))
+    if enabled:
+        current.add("follow_up")
+    else:
+        current.discard("follow_up")
+    try:
+        set_object_tags(db, obj.id, sorted(current), changed_by=changed_by)
+    except Exception:
+        # Tag registry may be missing in older DBs; activity still records the toggle.
+        pass
     db.add(
         Activity(
             object_id=obj.id,
@@ -138,6 +203,9 @@ def set_follow_up_tag(
             },
         )
     )
+    from app.services.thread_phase2 import sync_dated_follow_up
+
+    sync_dated_follow_up(db, obj, enabled=enabled, changed_by=changed_by)
 
 
 def mark_quotation_sent(
@@ -150,7 +218,12 @@ def mark_quotation_sent(
     raw_email_id: uuid.UUID | None = None,
 ) -> bool:
     """Record quotation sent; set waiting_external. Returns True if newly set/updated."""
-    details = ensure_rfq_details(db, obj)
+    details = ensure_rfq_details(
+        db,
+        obj,
+        changed_by=changed_by,
+        reason="quotation_sent" if source == "manual" else f"quotation_sent_{source}",
+    )
     if details is None:
         return False
 
@@ -192,7 +265,7 @@ def maybe_detect_quotation_sent_from_email(
     obj: BusinessObject,
     raw: RawEmail,
 ) -> bool:
-    if obj.object_type != ObjectType.rfq:
+    if not is_quotations_object(db, obj):
         return False
     if not looks_like_quotation_outbound(raw):
         return False
@@ -211,7 +284,7 @@ def handle_external_reply_after_quote(
     raw: RawEmail,
 ) -> bool:
     """If customer replies after quote sent, clear follow-up tag."""
-    if obj.object_type != ObjectType.rfq:
+    if not is_quotations_object(db, obj) and db.get(RfqDetails, obj.id) is None:
         return False
     if is_internal_email(raw.from_email):
         return False

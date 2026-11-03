@@ -1,0 +1,38 @@
+[
+  {
+    "id": "rfq-1",
+    "from_email": "buyer@acme.in",
+    "subject": "Quotation for ultrasonic cleaner",
+    "body_text": "Please send your best price for 2 ultrasonic cleaning machines.",
+    "gold": "RFQ",
+    "qwen": "RFQ",
+    "jev": "RFQ"
+  },
+  {
+    "id": "svc-1",
+    "from_email": "plant@acme.in",
+    "subject": "Machine down",
+    "body_text": "Our ultrasonic line stopped. Please send a service engineer tomorrow.",
+    "gold": "SERVICE_REQUEST",
+    "qwen": "SERVICE_REQUEST",
+    "jev": "SERVICE_REQUEST"
+  },
+  {
+    "id": "inv-1",
+    "from_email": "accounts@vendor.in",
+    "subject": "Invoice copy",
+    "body_text": "Attached is the revised invoice for last month's supply.",
+    "gold": "INVOICE",
+    "qwen": "FINANCE_ACCOUNTS",
+    "jev": "INVOICE"
+  },
+  {
+    "id": "info-1",
+    "from_email": "news@tradejournal.com",
+    "subject": "April process equipment newsletter",
+    "body_text": "This month's industry newsletter on precision cleaning.",
+    "gold": "PUBLICATIONS",
+    "qwen": "PUBLICATIONS",
+    "jev": "INFORMATION"
+  }
+]

@@ -30,6 +30,7 @@ from app.services.email_identity import (
     header_map,
     resolve_rfc_message_id,
 )
+from app.services.email_body_clean import strip_noise_footers
 from app.services.html_text import html_to_text
 from app.services.pre_ai_filter import should_ignore_email
 
@@ -102,6 +103,12 @@ def _extract_bodies(payload: dict[str, Any] | None) -> tuple[str | None, str | N
         elif text_body is not None and not str(text_body).strip():
             # Normalize whitespace-only plaintext so callers see empty consistently
             text_body = ""
+    # Drop known signature promo (VAPOR Degreasing / Machine Maker) before store/AI.
+    if text_body:
+        text_body = strip_noise_footers(text_body) or ""
+    if html_body:
+        cleaned_html = strip_noise_footers(html_body)
+        html_body = cleaned_html if cleaned_html else html_body
     return text_body, html_body
 
 
@@ -135,6 +142,52 @@ def _parse_received_at(headers: dict[str, str], gmail_msg: dict[str, Any]) -> da
     return None
 
 
+def _touch_thread(
+    thread: EmailThread,
+    *,
+    subject: str | None,
+    received_at: datetime | None,
+) -> EmailThread:
+    if received_at and (thread.last_msg_at is None or received_at > thread.last_msg_at):
+        thread.last_msg_at = received_at
+    if subject and not thread.subject:
+        thread.subject = subject
+    return thread
+
+
+def _ensure_gmail_ref(
+    db: Session,
+    *,
+    thread: EmailThread,
+    mailbox: str,
+    gmail_thread_id: str | None,
+) -> EmailThread:
+    if not gmail_thread_id:
+        return thread
+    try:
+        with db.begin_nested():
+            db.add(
+                EmailThreadGmailRef(
+                    thread_id=thread.id,
+                    mailbox=mailbox,
+                    gmail_thread_id=gmail_thread_id,
+                )
+            )
+            db.flush()
+    except IntegrityError:
+        existing_ref = db.execute(
+            select(EmailThreadGmailRef).where(
+                EmailThreadGmailRef.mailbox == mailbox,
+                EmailThreadGmailRef.gmail_thread_id == gmail_thread_id,
+            )
+        ).scalar_one_or_none()
+        if existing_ref is not None and existing_ref.thread_id != thread.id:
+            canonical = db.get(EmailThread, existing_ref.thread_id)
+            if canonical is not None:
+                return canonical
+    return thread
+
+
 def _upsert_thread(
     db: Session,
     *,
@@ -143,8 +196,48 @@ def _upsert_thread(
     received_at: datetime | None,
     mailbox: str,
     gmail_thread_id: str | None,
+    from_email: str | None = None,
 ) -> EmailThread:
-    """Get-or-create EmailThread; safe under concurrent mailbox ingest."""
+    """Get-or-create EmailThread; safe under concurrent mailbox ingest.
+
+    Prefer an existing Gmail conversation mapping when present. Resent/edited
+    sends often get a new Message-ID (and no In-Reply-To) but share the same
+    Gmail threadId — those must stay on one email_thread so apply creates one
+    business object (docs/01, docs/06).
+
+    Cross-mailbox: CC copies use different gmail_thread_ids; bridge onto the
+    sender's canonical thread when from+subject match within the window.
+    """
+    # 1) Coalesce on mailbox-local Gmail threadId first.
+    if gmail_thread_id:
+        existing_ref = db.execute(
+            select(EmailThreadGmailRef).where(
+                EmailThreadGmailRef.mailbox == mailbox,
+                EmailThreadGmailRef.gmail_thread_id == gmail_thread_id,
+            )
+        ).scalar_one_or_none()
+        if existing_ref is not None:
+            thread = db.get(EmailThread, existing_ref.thread_id)
+            if thread is not None:
+                return _touch_thread(thread, subject=subject, received_at=received_at)
+
+    # 1b) Cross-mailbox bridge (CC/Bcc → sender's conversation).
+    from app.services.conversation_dedupe import find_cross_mailbox_bridge_thread
+
+    bridged = find_cross_mailbox_bridge_thread(
+        db,
+        mailbox=mailbox,
+        from_email=from_email,
+        subject=subject,
+        received_at=received_at,
+    )
+    if bridged is not None:
+        thread = _touch_thread(bridged, subject=subject, received_at=received_at)
+        return _ensure_gmail_ref(
+            db, thread=thread, mailbox=mailbox, gmail_thread_id=gmail_thread_id
+        )
+
+    # 2) RFC conversation key (Message-ID / References / In-Reply-To).
     thread = db.execute(
         select(EmailThread).where(EmailThread.rfc_thread_key == rfc_thread_key)
     ).scalar_one_or_none()
@@ -163,41 +256,10 @@ def _upsert_thread(
                 select(EmailThread).where(EmailThread.rfc_thread_key == rfc_thread_key)
             ).scalar_one()
 
-    if received_at and (thread.last_msg_at is None or received_at > thread.last_msg_at):
-        thread.last_msg_at = received_at
-    if subject and not thread.subject:
-        thread.subject = subject
-
-    if gmail_thread_id:
-        existing_ref = db.execute(
-            select(EmailThreadGmailRef).where(
-                EmailThreadGmailRef.mailbox == mailbox,
-                EmailThreadGmailRef.gmail_thread_id == gmail_thread_id,
-            )
-        ).scalar_one_or_none()
-        if existing_ref is None:
-            try:
-                with db.begin_nested():
-                    db.add(
-                        EmailThreadGmailRef(
-                            thread_id=thread.id,
-                            mailbox=mailbox,
-                            gmail_thread_id=gmail_thread_id,
-                        )
-                    )
-                    db.flush()
-            except IntegrityError:
-                # Concurrent worker already mapped this mailbox/thread id
-                pass
-        elif existing_ref.thread_id != thread.id:
-            logger.warning(
-                "gmail_thread_id %s/%s already mapped to %s, not %s",
-                mailbox,
-                gmail_thread_id,
-                existing_ref.thread_id,
-                thread.id,
-            )
-    return thread
+    thread = _touch_thread(thread, subject=subject, received_at=received_at)
+    return _ensure_gmail_ref(
+        db, thread=thread, mailbox=mailbox, gmail_thread_id=gmail_thread_id
+    )
 
 
 def _lookup_raw(
@@ -272,6 +334,25 @@ def _add_mailbox_sighting(
                 pass
 
 
+def _safe_storage_filename(filename: str) -> str:
+    """Sanitize attachment name for MinIO/S3 object keys (no unsupported chars)."""
+    name = (filename or "attachment").strip() or "attachment"
+    # Drop path segments and control/non-ASCII that MinIO rejects
+    name = name.replace("\\", "/").split("/")[-1]
+    cleaned = []
+    for ch in name:
+        o = ord(ch)
+        if ch in ("/", "\\", "\0") or o < 32 or o == 127:
+            cleaned.append("_")
+        elif o > 126:
+            # Non-ASCII often breaks MinIO object names depending on config
+            cleaned.append("_")
+        else:
+            cleaned.append(ch)
+    out = "".join(cleaned).strip(" .") or "attachment"
+    return out[:180]
+
+
 def _store_attachments(
     db: Session,
     *,
@@ -294,7 +375,8 @@ def _store_attachments(
         elif body.get("data"):
             data = _decode_b64(body.get("data"))
         content_hash = hashlib.sha256(data).hexdigest() if data else None
-        key = f"raw_email/{raw_email_id}/{content_hash or uuid.uuid4()}/{filename}"
+        safe_name = _safe_storage_filename(filename)
+        key = f"raw_email/{raw_email_id}/{content_hash or uuid.uuid4()}/{safe_name}"
         storage_ref = storage.put_bytes(key, data, content_type=mime) if data else key
         doc = Document(
             object_id=None,
@@ -405,6 +487,7 @@ def ingest_message(
         received_at=received_at,
         mailbox=mailbox,
         gmail_thread_id=gmail_thread_id,
+        from_email=from_email,
     )
 
     decision = should_ignore_email(
@@ -467,10 +550,24 @@ def ingest_message(
         history_id=history_id,
     )
 
+    # A reply on a thread that already has a business object belongs to that
+    # chain. Leave it linked instead of a new unclassified item (and a second
+    # object if someone classifies it later).
+    linked_existing = False
+    if not decision.ignore:
+        from app.services.apply_extraction import _find_thread_object
+
+        existing_obj = _find_thread_object(db, raw)
+        if existing_obj is not None:
+            raw.object_id = existing_obj.id
+            raw.processing_state = "linked"
+            linked_existing = True
+
     result: dict[str, Any] = {
         "is_new": True,
         "raw_email_id": str(raw.id),
         "ignored": decision.ignore,
+        "linked_existing": linked_existing,
     }
     if decision.reason:
         result["ignore_reason"] = decision.reason

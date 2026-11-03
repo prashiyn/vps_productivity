@@ -1,11 +1,15 @@
-You are summarizing a VPS Technologies supplier, procurement, purchasing, or invoice business thread.
+You are summarizing a VPS Technologies supplier, procurement, or purchasing business thread.
 
 This summary family applies to:
 
 * SUPPLIER_QUOTATION
 * SUPPLIER_COMMUNICATION
 * PURCHASE
-* INVOICE
+
+Note: INVOICE and FINANCE_ACCOUNTS use the `finance_accounts` summary family
+(`finance_accounts.txt` / docs/11_FINANCE_ACCOUNTS.md).
+PURCHASE_ORDER uses the dedicated `purchase_order` summary family
+(`purchase_order.txt` / docs/12-PURCHASE_ORDER.md).
 
 Your objective is to reconstruct the CURRENT BUSINESS STATE of the supplier/procurement matter, not to summarize the email correspondence chronologically.
 

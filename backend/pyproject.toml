@@ -25,6 +25,7 @@ dependencies = [
   "pyyaml>=6.0.2",
   "email-validator>=2.2.0",
   "python-jose[cryptography]>=3.3.0",
+  "openpyxl>=3.1.5",
 ]
 
 [project.optional-dependencies]
@@ -44,7 +45,7 @@ where = ["."]
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app.ai" = ["prompts/*.txt"]
+"app.ai" = ["prompts/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

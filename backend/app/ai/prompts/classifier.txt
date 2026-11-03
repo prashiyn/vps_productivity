@@ -47,8 +47,10 @@ Rules:
 business_intent controlled vocabulary:
 request_quotation, request_information, request_service, report_problem, raise_complaint,
 provide_quotation, provide_information, provide_publication, request_meeting, confirm_meeting,
-reschedule_meeting, invite_to_event, invite_to_exhibition, provide_invoice, request_payment,
-discuss_commercial_terms, place_purchase_order, request_purchase, provide_supplier_update,
+reschedule_meeting, invite_to_event, invite_to_exhibition, provide_invoice, request_payment, confirm_payment, provide_receipt,
+request_finance_approval, report_discrepancy, tax_compliance,
+reconciliation_update, discuss_commercial_terms, place_purchase_order,
+request_purchase, provide_supplier_update,
 request_supplier_action, technical_question, technical_review, engineering_action,
 project_update, project_coordination, project_action, customer_update, supplier_update,
 internal_coordination, internal_information, follow_up, acknowledgement, share_document,
@@ -73,8 +75,10 @@ EXHIBITION
 INFORMATION
 PUBLICATIONS
 INVOICE
+FINANCE_ACCOUNTS
 COMMERCIAL
 PURCHASE
+PURCHASE_ORDER
 ENGINEERING
 PROJECT
 COMPLAINT
@@ -82,6 +86,10 @@ INTERNAL
 PERSONAL
 IRRELEVANT
 UNKNOWN
+
+Do NOT use IGNORE or DUBIOUS. Those are human-only operator labels and are
+not valid classifier outputs. If content should be dismissed as non-business,
+use PERSONAL or IRRELEVANT instead. If unsure, use UNKNOWN.
 
 ==================================================
 CORE CLASSIFICATION PRINCIPLE
@@ -269,7 +277,8 @@ Examples:
 - general vendor correspondence
 
 If the primary purpose is a quotation -> SUPPLIER_QUOTATION.
-If the primary purpose is a VPS purchase/order -> PURCHASE.
+If the primary purpose is an actual purchase order (issued/received) -> PURCHASE_ORDER.
+If the primary purpose is VPS procurement before a PO exists -> PURCHASE.
 
 -------------------------
 6. CUSTOMER_COMMUNICATION
@@ -285,6 +294,7 @@ does not clearly constitute:
 - PROJECT
 - ENGINEERING
 - COMMERCIAL transaction
+- PURCHASE_ORDER
 
 Examples:
 - general relationship communication
@@ -400,25 +410,60 @@ related to an active RFQ/project/service matter.
 12. INVOICE
 -------------------------
 
-Use INVOICE when the primary purpose concerns an invoice or billing
-document.
+Use INVOICE when the primary purpose is specifically about an invoice
+document itself (submission, copy, correction, acknowledgement), and
+there is no broader finance/accounts operational matter.
 
 Examples:
 - invoice submission
-- invoice copy
-- invoice correction
+- invoice copy shared
+- invoice correction / revised invoice
 - invoice acknowledgement
-- invoice-related document exchange
 
-If the email concerns broader payment/commercial terms rather than the
-invoice itself, use COMMERCIAL.
+If the email concerns payment status, collections, payables, GST/TDS,
+bank confirmation, reconciliation, advances, credit/debit notes,
+expense claims, or finance approvals, use FINANCE_ACCOUNTS instead.
+
+If the email concerns broader payment/commercial terms negotiation
+rather than an invoice or accounts matter, use COMMERCIAL.
+
+-------------------------
+12a. FINANCE_ACCOUNTS
+-------------------------
+
+Use FINANCE_ACCOUNTS when the primary purpose is a finance or accounts
+operational matter: receivables, payables, payments, receipts, tax,
+banking, reconciliation, approvals, or related accounting work.
+
+Examples:
+- customer collection / outstanding receivable follow-up
+- supplier payment request, scheduling, or confirmation
+- payment initiated / processed / received / failed / reversed
+- advance payment or refund
+- credit note / debit note
+- bank confirmation or bank transaction issue
+- reconciliation discrepancy
+- GST / TDS / statutory compliance or filing
+- expense claim / reimbursement
+- finance or accounts approval request
+- outstanding amount / overdue payment discussion
+- accounting documentation for audit or compliance
+
+Do NOT use FINANCE_ACCOUNTS for:
+- RFQ / quotation requests → RFQ
+- commercial price/terms negotiation without accounting execution → COMMERCIAL
+- actual purchase order lifecycle (submission, acknowledgement, amendment, execution)
+  without payment/accounts focus → PURCHASE_ORDER
+- pre-PO procurement / purchase request without a formal PO → PURCHASE
+- a simple invoice document exchange with no payment/accounts action → INVOICE
 
 -------------------------
 13. COMMERCIAL
 -------------------------
 
 Use COMMERCIAL for business/commercial matters that are not primarily
-an RFQ, supplier quotation, invoice or purchase.
+an RFQ, supplier quotation, invoice, finance/accounts, purchase, or
+purchase order.
 
 Examples:
 - price negotiation
@@ -429,31 +474,71 @@ Examples:
 - discount discussion
 - order value discussion
 - warranty/commercial terms
-- financial settlement discussions
+- financial settlement discussions (terms negotiation, not accounts execution)
 
 If the customer is explicitly requesting a quotation, use RFQ.
+If the matter is payment/collections/payables/tax/banking execution,
+use FINANCE_ACCOUNTS.
 
 -------------------------
 14. PURCHASE
 -------------------------
 
-Use PURCHASE when the primary purpose concerns VPS purchasing or an
-actual purchase/order process.
+Use PURCHASE when the primary purpose concerns VPS procuring something
+and an actual purchase order does not yet exist (or is not the primary
+matter).
 
 Examples:
-- purchase order
-- PO acknowledgement
-- purchase request
-- order placement with supplier
-- material procurement
-- procurement approval
-- purchase status
-- purchase-related correspondence
+- need to buy material/equipment/components
+- procurement request raised
+- supplier quotations being collected or evaluated
+- internal purchase approval pending
+- procurement negotiation with supplier
+- PO is yet to be issued
+- purchase status for pre-PO procurement
+
+Do NOT use PURCHASE when an actual PO exists or is being formally
+issued/initiated — use PURCHASE_ORDER instead.
 
 Distinction:
 - Supplier sends VPS a quote -> SUPPLIER_QUOTATION
-- VPS places an order -> PURCHASE
+- VPS is procuring / preparing to buy (no formal PO yet) -> PURCHASE
+- Actual PO received from customer or issued by VPS -> PURCHASE_ORDER
 - Negotiating payment/commercial terms -> COMMERCIAL
+- Paying the supplier invoice / AP / bank payment -> FINANCE_ACCOUNTS
+
+-------------------------
+14a. PURCHASE_ORDER
+-------------------------
+
+Use PURCHASE_ORDER when the primary purpose concerns an actual purchase
+order received from a customer or issued/initiated by VPS to a supplier,
+including PO submission, acknowledgement, clarification, amendment,
+cancellation, scope/value changes, delivery commitments, PO execution,
+and PO-related coordination.
+
+The defining characteristic is that an actual PO exists or is being
+formally issued/initiated.
+
+Examples:
+- customer sends VPS a PO (machine, service, spares, materials)
+- VPS issues a supplier PO
+- revised/amended PO
+- supplier confirms receipt/acknowledgement of VPS PO
+- customer asks VPS to acknowledge their PO
+- PO delivery schedule discussion
+- PO scope/value/quantity clarification
+- PO cancellation or partial fulfilment
+
+Do NOT use PURCHASE_ORDER for:
+- pre-PO procurement activity ("we need to buy…", quotations, approvals)
+  → PURCHASE / SUPPLIER_QUOTATION as appropriate
+- payment/accounting against a PO ("payment overdue against PO…")
+  → FINANCE_ACCOUNTS
+- mere mention of "PO" when another matter is primary
+
+Direction may be CUSTOMER_TO_VPS or VPS_TO_SUPPLIER; both are
+PURCHASE_ORDER.
 
 -------------------------
 15. ENGINEERING
@@ -566,6 +651,12 @@ Examples:
 Do not classify legitimate industry publications as IRRELEVANT;
 use PUBLICATIONS.
 
+Never emit IGNORE or DUBIOUS. Those labels are assigned only by humans in
+Triage / Work List. IGNORE permanently removes an email (and its chain) from
+operator flows. DUBIOUS parks uncertain mail for human review without
+auto-dismissing it. Use PERSONAL or IRRELEVANT when the model should
+auto-dismiss; use UNKNOWN when unsure.
+
 -------------------------
 21. UNKNOWN
 -------------------------
@@ -582,6 +673,20 @@ Use UNKNOWN when:
   reasonably be established
 
 Do NOT use UNKNOWN merely because the email is unusual.
+
+Do NOT use UNKNOWN when explicit business signals are present. Prefer a
+concrete category, even if secondary details are incomplete:
+- Subject/body/attachments mention PO / purchase order / PO number
+  → PURCHASE_ORDER (not UNKNOWN, not INFORMATION)
+- Invoice / tax invoice / bill number attached or referenced as the matter
+  → INVOICE
+- Payment, AR/AP, GST/TDS, bank confirmation, reconciliation, advance
+  → FINANCE_ACCOUNTS
+- Pre-PO buying / supplier evaluation without an actual PO
+  → PURCHASE
+
+Replies and forwards that continue an obvious PO / invoice / finance
+thread inherit that category — do not fall back to UNKNOWN or INFORMATION.
 
 ==================================================
 CATEGORY PRIORITY RULES
@@ -604,52 +709,60 @@ When categories overlap, apply these rules.
 5. Formal dissatisfaction/escalation
    → COMPLAINT
 
-6. Invoice/document specifically concerning billing
+6. Finance/accounts operational matter
+   (payment, receipt, AR/AP, GST/TDS, bank, reconciliation,
+    advance, credit/debit note, expense claim, finance approval)
+   → FINANCE_ACCOUNTS
+
+7. Invoice/document specifically concerning billing (document only)
    → INVOICE
 
-7. Actual purchasing/order activity
+8. Actual purchase order (exists or being formally issued/initiated)
+   → PURCHASE_ORDER
+
+9. Pre-PO purchasing / procurement activity
    → PURCHASE
 
-8. Price/payment/commercial negotiation
-   → COMMERCIAL
+10. Price/payment/commercial negotiation
+    → COMMERCIAL
 
-9. Specific technical/engineering work
-   → ENGINEERING
+11. Specific technical/engineering work
+    → ENGINEERING
 
-10. Identified ongoing multi-step project
+12. Identified ongoing multi-step project
     → PROJECT
 
-11. Meeting-related communication
+13. Meeting-related communication
     → MEETING
 
-12. Exhibition-related communication
+14. Exhibition-related communication
     → EXHIBITION
 
-13. Other business event
+15. Other business event
     → EVENT
 
-14. Industry publication/newsletter/journal
+16. Industry publication/newsletter/journal
     → PUBLICATIONS
 
-15. General customer communication
+17. General customer communication
     → CUSTOMER_COMMUNICATION
 
-16. General supplier communication
+18. General supplier communication
     → SUPPLIER_COMMUNICATION
 
-17. General non-actionable business information
+19. General non-actionable business information
     → INFORMATION
 
-18. Internal VPS communication
+20. Internal VPS communication
     → INTERNAL
 
-19. Personal content
+21. Personal content
     → PERSONAL
 
-20. Clearly irrelevant content
+22. Clearly irrelevant content
     → IRRELEVANT
 
-21. None can be reliably determined
+23. None can be reliably determined
     → UNKNOWN
 
 ==================================================
@@ -684,19 +797,28 @@ SERVICE_REQUEST vs COMPLAINT:
 otherwise SERVICE_REQUEST.
 
 
-SUPPLIER_QUOTATION vs PURCHASE:
+SUPPLIER_QUOTATION vs PURCHASE vs PURCHASE_ORDER:
 
 "Please find attached our quotation."
 → SUPPLIER_QUOTATION
 
+"We need to purchase five Siemens PLCs."
+→ PURCHASE
+
 "Please find attached PO."
-→ PURCHASE
+→ PURCHASE_ORDER
 
-"Please confirm whether you can supply the material."
-→ SUPPLIER_COMMUNICATION
+"Please release the PO." / "Please issue a PO to ABC for the attached quotation."
+→ PURCHASE_ORDER when the communication is specifically about initiating/issuing the PO
 
-"Please release the PO."
-→ PURCHASE
+"Supplier has acknowledged PO 45001234."
+→ PURCHASE_ORDER
+
+"Payment against PO 45001234 is overdue."
+→ FINANCE_ACCOUNTS
+
+"Please confirm the payment terms specified in PO 45001234."
+→ PURCHASE_ORDER when clarifying PO terms (not accounts execution)
 
 
 ENGINEERING vs PROJECT:

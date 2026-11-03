@@ -18,6 +18,8 @@ FAMILY_PROMPT_FILES: dict[str, str] = {
     "engineering_project": "engineering_project.txt",
     "meeting_events": "meeting_events.txt",
     "supplier_procurement": "supplier_procurement.txt",
+    "finance_accounts": "finance_accounts.txt",
+    "purchase_order": "purchase_order.txt",
     "information_internal": "information_internal.txt",
     "personal_irrelevant_unknown": "personal_irrelevant_unknown.txt",
 }
@@ -38,12 +40,16 @@ SUMMARY_FAMILY_MAP: dict[str, str] = {
     "SUPPLIER_QUOTATION": "supplier_procurement",
     "SUPPLIER_COMMUNICATION": "supplier_procurement",
     "PURCHASE": "supplier_procurement",
-    "INVOICE": "supplier_procurement",
+    "PURCHASE_ORDER": "purchase_order",
+    "INVOICE": "finance_accounts",
+    "FINANCE_ACCOUNTS": "finance_accounts",
     "INFORMATION": "information_internal",
     "PUBLICATIONS": "information_internal",
     "INTERNAL": "information_internal",
     "PERSONAL": "personal_irrelevant_unknown",
     "IRRELEVANT": "personal_irrelevant_unknown",
+    "IGNORE": "personal_irrelevant_unknown",
+    "DUBIOUS": "information_internal",
     "UNKNOWN": "personal_irrelevant_unknown",
 }
 

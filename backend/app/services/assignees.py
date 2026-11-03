@@ -114,13 +114,17 @@ def sync_mailbox_assignees(db: Session) -> int:
 
 
 def list_active_assignees(db: Session, *, sync: bool = True) -> list[Assignee]:
+    """Active assignees shown in owner droplists (excludes show_in_picker=false)."""
     if sync:
         sync_mailbox_assignees(db)
         db.commit()
     return list(
         db.execute(
             select(Assignee)
-            .where(Assignee.is_active.is_(True))
+            .where(
+                Assignee.is_active.is_(True),
+                Assignee.show_in_picker.is_(True),
+            )
             .order_by(Assignee.source.asc(), Assignee.name.asc(), Assignee.email.asc())
         )
         .scalars()

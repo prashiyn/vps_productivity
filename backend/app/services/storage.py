@@ -69,3 +69,19 @@ def get_bytes(key: str) -> bytes:
     else:
         resp = _client().get_object(Bucket=settings.s3_bucket, Key=key)
     return resp["Body"].read()
+
+
+def delete_ref(key: str) -> None:
+    """Delete one object. Missing keys are ignored."""
+    settings = get_settings()
+    if key.startswith("s3://"):
+        without = key[len("s3://") :]
+        bucket, _, path = without.partition("/")
+    else:
+        bucket, path = settings.s3_bucket, key
+    if not path:
+        return
+    try:
+        _client().delete_object(Bucket=bucket, Key=path)
+    except ClientError:
+        logger.exception("Failed to delete %s", key)

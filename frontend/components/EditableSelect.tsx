@@ -10,16 +10,29 @@ type Props = {
   options: Option[];
   disabled?: boolean;
   className?: string;
-  onSave: (value: string) => Promise<void> | void;
+  /** When true, label wraps instead of truncating to one line. */
+  wrapDisplay?: boolean;
+  /**
+   * When true: pencil opens the control; picking a value stages via onChange
+   * and closes — no per-cell save checkmark. Parent commits later.
+   */
+  staged?: boolean;
+  /** Staged mode: called when user picks a value. */
+  onChange?: (value: string) => void;
+  /** Immediate mode (default): called on explicit Save. */
+  onSave?: (value: string) => Promise<void> | void;
 };
 
-/** Text + edit icon → dropdown → save icon. Saves only on explicit Save. */
+/** Text + edit icon → dropdown. Immediate: save icons. Staged: pick to stage. */
 export function EditableSelect({
   value,
   display,
   options,
   disabled,
   className = "",
+  wrapDisplay = false,
+  staged = false,
+  onChange,
   onSave,
 }: Props) {
   const [editing, setEditing] = useState(false);
@@ -32,8 +45,12 @@ export function EditableSelect({
 
   const dirty = draft !== value;
 
-  async function save() {
+  async function saveImmediate() {
     if (!dirty) {
+      setEditing(false);
+      return;
+    }
+    if (!onSave) {
       setEditing(false);
       return;
     }
@@ -46,10 +63,21 @@ export function EditableSelect({
     }
   }
 
+  function commitStaged(next: string) {
+    setDraft(next);
+    if (next !== value) onChange?.(next);
+    setEditing(false);
+  }
+
   if (!editing) {
     return (
-      <span className={`inline-flex max-w-full items-center gap-1 ${className}`}>
-        <span className="truncate capitalize" title={display}>
+      <span
+        className={`inline-flex max-w-full gap-1 ${wrapDisplay ? "flex-wrap items-start" : "items-center"} ${className}`}
+      >
+        <span
+          className={`capitalize ${wrapDisplay ? "min-w-0 break-words whitespace-normal leading-snug" : "truncate"}`}
+          title={display}
+        >
           {display || "—"}
         </span>
         <button
@@ -75,13 +103,17 @@ export function EditableSelect({
         value={draft}
         disabled={saving || disabled}
         autoFocus
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          if (staged) commitStaged(next);
+          else setDraft(next);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             setDraft(value);
             setEditing(false);
           }
-          if (e.key === "Enter") void save();
+          if (!staged && e.key === "Enter") void saveImmediate();
         }}
       >
         {options.map((o) => (
@@ -90,27 +122,31 @@ export function EditableSelect({
           </option>
         ))}
       </select>
-      <button
-        type="button"
-        className="shrink-0 rounded p-0.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
-        title={dirty ? "Save" : "Done"}
-        disabled={saving || disabled}
-        onClick={() => void save()}
-      >
-        <CheckIcon />
-      </button>
-      <button
-        type="button"
-        className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
-        title="Cancel"
-        disabled={saving}
-        onClick={() => {
-          setDraft(value);
-          setEditing(false);
-        }}
-      >
-        <XIcon />
-      </button>
+      {!staged && (
+        <>
+          <button
+            type="button"
+            className="shrink-0 rounded p-0.5 text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
+            title={dirty ? "Save" : "Done"}
+            disabled={saving || disabled}
+            onClick={() => void saveImmediate()}
+          >
+            <CheckIcon />
+          </button>
+          <button
+            type="button"
+            className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+            title="Cancel"
+            disabled={saving}
+            onClick={() => {
+              setDraft(value);
+              setEditing(false);
+            }}
+          >
+            <XIcon />
+          </button>
+        </>
+      )}
     </span>
   );
 }

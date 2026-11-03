@@ -33,7 +33,7 @@ def test_classification_result_valid():
     assert result.action_required is False
     assert result.urgency == "UNKNOWN"
     assert result.customer_or_supplier == "unknown"
-    assert result.classifier_version == "v2"
+    assert result.classifier_version == "v4"
 
 
 def test_classification_v2_fields_and_enums():
@@ -75,6 +75,15 @@ def test_follow_up_category_remaps_to_unknown():
     )
     assert result.primary_category == "UNKNOWN"
     assert result.is_follow_up is True
+
+
+def test_ignore_category_remaps_to_unknown_for_ai():
+    """IGNORE / DUBIOUS are manual-only; model output must not keep them."""
+    for cat in ("IGNORE", "DUBIOUS"):
+        result = ClassificationResult.model_validate(
+            {"primary_category": cat, "confidence": 0.9, "distribution": []}
+        )
+        assert result.primary_category == "UNKNOWN"
 
 
 def test_classification_normalizes_category_case():
@@ -158,7 +167,7 @@ def test_mock_ai_service_deterministic_rfq():
     assert clf.primary_category == "RFQ"
     assert clf.confidence > 0.95
     assert clf.business_intent == "request_quotation"
-    assert clf.classifier_version == "v2"
+    assert clf.classifier_version == "v4"
     ext = ai.extract(EmailContext(subject="RFQ for cleaning system"), "RFQ")
     assert ext.product_requested
     assert ext.model_ref == "mock/deterministic-rfq"

@@ -1,8 +1,11 @@
 """Workspace-wide list filters (Work / Triage / My Work).
 
-Dimensions are AND'd. Keyword DSL: ``|`` = OR groups, ``+`` = AND terms within a group.
+Dimensions are AND'd. Keyword DSL:
+  ``|`` or ``,`` = OR groups (e.g. ``RFQ-2026-00001, RFQ-2026-00002``)
+  ``+`` = AND terms within a group
 Date range matches if **any** linked raw_email.received_at falls in range.
-Keyword searches BO fields plus raw subject and body_text.
+Keyword: BO side uses ``search_tsv`` (+ code/next_action/entity_name ILIKE); email
+subject/body stay ILIKE. Object ``code`` (Work List ID) is a first-class match.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from sqlalchemy.sql import ColumnElement
 from app.models.activity import RawEmail, RawEmailMailbox
 from app.models.business_object import BusinessObject
 from app.services.assignees import local_part
+from app.services.object_search import object_text_match
 from app.services.party_company import party_company_for_objects
 
 
@@ -40,11 +44,18 @@ class WorkspaceFilters:
 
 
 def parse_keyword_dsl(keyword: str | None) -> list[list[str]]:
-    """``titan | jewelry`` → [[titan],[jewelry]]; ``titan + jewelry`` → [[titan, jewelry]]."""
+    """Parse keyword DSL into OR-of-AND groups.
+
+    ``titan | jewelry`` → [[titan],[jewelry]]
+    ``RFQ-2026-00001, RFQ-2026-00002`` → [[RFQ-2026-00001],[RFQ-2026-00002]]
+    ``titan + jewelry`` → [[titan, jewelry]]
+    """
     if not keyword or not keyword.strip():
         return []
+    # Comma is OR (same as |) so Work List can paste multiple object codes.
+    normalized = keyword.replace(",", "|")
     groups: list[list[str]] = []
-    for group in keyword.split("|"):
+    for group in normalized.split("|"):
         terms = [t.strip() for t in group.split("+") if t.strip()]
         if terms:
             groups.append(terms)
@@ -136,15 +147,7 @@ def _term_matches_object(term: str) -> ColumnElement:
             ),
         )
     )
-    return or_(
-        BusinessObject.title.ilike(pat),
-        BusinessObject.code.ilike(pat),
-        BusinessObject.ai_summary.ilike(pat),
-        BusinessObject.next_action.ilike(pat),
-        BusinessObject.entity_name.ilike(pat),
-        BusinessObject.description.ilike(pat),
-        email_hit,
-    )
+    return or_(object_text_match(term), email_hit)
 
 
 def _keyword_predicate_objects(filters: WorkspaceFilters) -> ColumnElement | None:
@@ -219,17 +222,11 @@ def _term_matches_raw(term: str) -> ColumnElement:
     return or_(
         RawEmail.subject.ilike(pat),
         RawEmail.body_text.ilike(pat),
-        # Linked BO fields when object_id set
+        # Linked BO fields when object_id set (FTS + code/…)
         exists(
             select(1).where(
                 BusinessObject.id == RawEmail.object_id,
-                or_(
-                    BusinessObject.title.ilike(pat),
-                    BusinessObject.code.ilike(pat),
-                    BusinessObject.ai_summary.ilike(pat),
-                    BusinessObject.next_action.ilike(pat),
-                    BusinessObject.entity_name.ilike(pat),
-                ),
+                object_text_match(term),
             )
         ),
     )

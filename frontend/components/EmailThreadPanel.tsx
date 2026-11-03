@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiDownload, apiGet, apiOpenBlob } from "@/lib/api";
 
@@ -289,13 +289,19 @@ export function EmailMessageCard({
   message,
   defaultOpen = false,
   fetchLive = false,
+  highlighted = false,
 }: {
   message: EmailMessage;
   defaultOpen?: boolean;
   /** When true, opening the card re-fetches body/attachments from Gmail. */
   fetchLive?: boolean;
+  highlighted?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+
+  useEffect(() => {
+    if (highlighted) setOpen(true);
+  }, [highlighted]);
   const live = useQuery({
     queryKey: ["email-live", message.raw_email_id],
     queryFn: () => apiGet<EmailMessage>(`/api/emails/${message.raw_email_id}/live`),
@@ -310,13 +316,17 @@ export function EmailMessageCard({
     .join(", ");
   const atts = display.attachments || message.attachments || [];
   const toSummary = (display.to_emails || message.to_emails || [])
-    .map(localPart)
     .filter(Boolean)
     .join(", ");
   const loading = fetchLive && open && live.isFetching && !live.data;
 
   return (
-    <article className="rounded-lg border bg-white">
+    <article
+      id={`email-${message.raw_email_id}`}
+      className={`rounded-lg border bg-white scroll-mt-20 ${
+        highlighted ? "border-sky-400 ring-2 ring-sky-200" : ""
+      }`}
+    >
       <button
         type="button"
         className="flex w-full items-start justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50"
@@ -363,11 +373,20 @@ export function EmailMessageCard({
 export function EmailThreadPanel({
   objectId,
   title = "Email chain",
+  focusRawEmailId,
+  onFocusConsumed,
 }: {
   objectId: string;
   title?: string;
+  /** When set, expand the panel and open/scroll to that message. */
+  focusRawEmailId?: string | null;
+  onFocusConsumed?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (focusRawEmailId) setExpanded(true);
+  }, [focusRawEmailId]);
 
   const live = useQuery({
     queryKey: ["object-emails-live", objectId],
@@ -382,8 +401,17 @@ export function EmailThreadPanel({
   const messages = live.data?.messages || [];
   const count = live.data?.count;
 
+  useEffect(() => {
+    if (!focusRawEmailId || !live.data) return;
+    const el = document.getElementById(`email-${focusRawEmailId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      onFocusConsumed?.();
+    }
+  }, [focusRawEmailId, live.data, onFocusConsumed]);
+
   return (
-    <section className="rounded-lg border bg-white">
+    <section id="email-thread-panel" className="rounded-lg border bg-white scroll-mt-16">
       <button
         type="button"
         className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50"
@@ -419,6 +447,7 @@ export function EmailThreadPanel({
                   key={m.raw_email_id}
                   message={m}
                   defaultOpen={false}
+                  highlighted={focusRawEmailId === m.raw_email_id}
                 />
               ))}
             </div>

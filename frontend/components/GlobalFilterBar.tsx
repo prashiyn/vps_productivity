@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
 import { apiGet } from "@/lib/api";
+import { isManagerRole, useMe } from "@/lib/auth";
 import {
   useGlobalFilters,
   type GlobalFilters,
@@ -17,6 +18,8 @@ function localPart(email: string) {
 
 export function GlobalFilterBar() {
   const pathname = usePathname();
+  const { data: me } = useMe();
+  const manager = isManagerRole(me?.role);
   const show = FILTER_PATHS.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`)
   );
@@ -25,7 +28,7 @@ export function GlobalFilterBar() {
   const mailboxes = useQuery({
     queryKey: ["workspace-mailboxes"],
     queryFn: () => apiGet<{ mailboxes: string[] }>("/api/workspace/mailboxes"),
-    enabled: show,
+    enabled: show && manager,
     staleTime: 60_000,
   });
 
@@ -76,12 +79,13 @@ export function GlobalFilterBar() {
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-slate-600">
-            Keyword
+            Keyword / ID
             <input
               className="rounded border bg-white px-2 py-1.5 text-sm text-slate-900"
-              placeholder="titan | jewelry · titan + jewelry"
+              placeholder="RFQ-2026-00001, RFQ-2026-00002 · titan | jewelry"
               value={filters.keyword}
               onChange={(e) => patch({ keyword: e.target.value })}
+              title="Object codes (comma or | for OR), + for AND within a group"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs text-slate-600">
@@ -103,30 +107,32 @@ export function GlobalFilterBar() {
             />
           </label>
         </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs text-slate-600">Mailboxes</span>
-          <div className="flex flex-wrap gap-2">
-            {options.length === 0 && (
-              <span className="text-xs text-slate-400">No mailboxes yet</span>
-            )}
-            {options.map((email) => {
-              const on = filters.mailboxes.includes(email);
-              return (
-                <button
-                  key={email}
-                  type="button"
-                  title={email}
-                  onClick={() => toggleMailbox(email)}
-                  className={`rounded-full border px-2.5 py-1 text-xs ${
-                    on ? "border-slate-900 bg-slate-900 text-white" : "bg-white text-slate-700"
-                  }`}
-                >
-                  {localPart(email)}
-                </button>
-              );
-            })}
+        {manager && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-slate-600">Mailboxes</span>
+            <div className="flex flex-wrap gap-2">
+              {options.length === 0 && (
+                <span className="text-xs text-slate-400">No mailboxes yet</span>
+              )}
+              {options.map((email) => {
+                const on = filters.mailboxes.includes(email);
+                return (
+                  <button
+                    key={email}
+                    type="button"
+                    title={email}
+                    onClick={() => toggleMailbox(email)}
+                    className={`rounded-full border px-2.5 py-1 text-xs ${
+                      on ? "border-slate-900 bg-slate-900 text-white" : "bg-white text-slate-700"
+                    }`}
+                  >
+                    {localPart(email)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
         <p className="text-xs text-slate-500">
           Filters AND together. Keyword: <code className="text-slate-700">|</code> = OR,{" "}
           <code className="text-slate-700">+</code> = AND. Empty to-date = through today.

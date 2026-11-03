@@ -78,3 +78,42 @@ def test_fallback_hash_stable():
     b = fallback_hash("A@X.com", "Mon, 1 Jan 2026 00:00:00 +0000", "Hi", "body")
     assert a == b
     assert len(a) == 64
+
+
+def test_extract_address_list_handles_comma_in_display_name():
+    from app.services.email_identity import extract_address_list
+
+    hdr = '"Sakthi, Siva (Oerlikon India)" <Siva.Sakthi@oerlikon.com>'
+    assert extract_address_list(hdr) == ["siva.sakthi@oerlikon.com"]
+
+    hdr2 = (
+        '"EXTERNAL Kumar Nayan (ManpowerGroup Services India Pvt. Ltd, BidP1/HRL1)" '
+        "<external.Nayan.Kumar@in.bosch.com>"
+    )
+    assert extract_address_list(hdr2) == ["external.nayan.kumar@in.bosch.com"]
+
+
+def test_extract_address_list_drops_bare_names_and_undisclosed():
+    from app.services.email_identity import extract_address_list
+
+    assert extract_address_list("Sakthi, Siva") == []
+    assert extract_address_list("undisclosed-recipients:;") == []
+    assert extract_address_list("a@x.com, friend") == ["a@x.com"]
+
+
+def test_recipients_from_raw_repairs_stored_display_names():
+    from types import SimpleNamespace
+
+    from app.services.email_identity import recipients_from_raw
+
+    raw = SimpleNamespace(
+        to_emails=["sakthi", "siva"],
+        cc_emails=["service@vpstechnics.in"],
+        raw_headers={
+            "To": '"Sakthi, Siva (Oerlikon India)" <Siva.Sakthi@oerlikon.com>',
+            "Cc": "Service <service@vpstechnics.in>",
+        },
+    )
+    to_emails, cc_emails = recipients_from_raw(raw)
+    assert to_emails == ["siva.sakthi@oerlikon.com"]
+    assert cc_emails == ["service@vpstechnics.in"]

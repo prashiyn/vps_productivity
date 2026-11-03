@@ -12,6 +12,7 @@ from app.core.db import get_db
 from app.core.security import CurrentUser, get_current_user
 from app.models.activity import RawEmail
 from app.models.business_object import BusinessObject
+from app.services.download_headers import content_disposition_attachment
 from app.services.live_gmail import download_live_attachment, fetch_live_email
 from app.services.rbac import user_can_view_object
 
@@ -60,12 +61,11 @@ def get_live_attachment(
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
-    name = (filename or resolved_name or "attachment").replace('"', "_")
     return Response(
         content=data,
         media_type=mime or "application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{name}"',
+            "Content-Disposition": content_disposition_attachment(filename or resolved_name),
             "Cache-Control": "private, max-age=60",
         },
     )

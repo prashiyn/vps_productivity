@@ -23,18 +23,27 @@ CLASSIFICATION_CATEGORIES: tuple[str, ...] = (
     "INFORMATION",
     "PUBLICATIONS",
     "INVOICE",
+    "FINANCE_ACCOUNTS",
     "COMMERCIAL",
     "PURCHASE",
+    "PURCHASE_ORDER",
     "ENGINEERING",
     "PROJECT",
     "COMPLAINT",
     "INTERNAL",
     "PERSONAL",
     "IRRELEVANT",
+    "IGNORE",
+    "DUBIOUS",
     "UNKNOWN",
 )
 
-IGNORE_CATEGORIES: frozenset[str] = frozenset({"PERSONAL", "IRRELEVANT"})
+# AI may emit PERSONAL/IRRELEVANT. IGNORE / DUBIOUS are human-only.
+IGNORE_CATEGORIES: frozenset[str] = frozenset({"PERSONAL", "IRRELEVANT", "IGNORE"})
+MANUAL_ONLY_CATEGORIES: frozenset[str] = frozenset({"IGNORE", "DUBIOUS"})
+AI_CLASSIFICATION_CATEGORIES: tuple[str, ...] = tuple(
+    c for c in CLASSIFICATION_CATEGORIES if c not in MANUAL_ONLY_CATEGORIES
+)
 
 CATEGORY_TO_OBJECT_TYPE: dict[str, str] = {
     "RFQ": "rfq",
@@ -48,14 +57,42 @@ CATEGORY_TO_OBJECT_TYPE: dict[str, str] = {
     "EXHIBITION": "event",
     "INFORMATION": "information",
     "PUBLICATIONS": "information",
-    "INVOICE": "information",
-    "COMMERCIAL": "information",
-    "PURCHASE": "information",
-    "ENGINEERING": "information",
-    "PROJECT": "information",
+    "INVOICE": "finance_accounts",
+    "FINANCE_ACCOUNTS": "finance_accounts",
+    "COMMERCIAL": "finance_accounts",
+    "PURCHASE": "purchase",
+    "PURCHASE_ORDER": "purchase_order",
+    "ENGINEERING": "engineering",
+    "PROJECT": "engineering",
     "COMPLAINT": "service_request",
     "INTERNAL": "information",
+    "DUBIOUS": "information",
 }
+
+# Category-level code overrides (engine TYPE_PREFIX is the default).
+# INVOICE shares finance_accounts engine type with FINANCE_ACCOUNTS / COMMERCIAL.
+CATEGORY_CODE_PREFIX: dict[str, str] = {
+    "PURCHASE_ORDER": "PO",
+    "INVOICE": "INV",
+    "FINANCE_ACCOUNTS": "FIN",
+    "COMMERCIAL": "FIN",
+    "PURCHASE": "PUR",
+    "ENGINEERING": "ENG",
+    "PROJECT": "ENG",
+}
+
+# Categories that must stay actionable even if somehow still on information.
+ACTIONABLE_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "PURCHASE_ORDER",
+        "INVOICE",
+        "FINANCE_ACCOUNTS",
+        "COMMERCIAL",
+        "PURCHASE",
+        "PROJECT",
+        "ENGINEERING",
+    }
+)
 
 # Work List type tabs. Filtered by classification category, not object_type.
 # FOLLOW_UP is not a category — it is a tag that can sit on any item.
@@ -63,11 +100,14 @@ WORK_LIST_TABS: dict[str, tuple[str, ...]] = {
     "quotations": ("RFQ", "INQUIRY"),
     "service": ("SERVICE_REQUEST", "COMPLAINT"),
     "suppliers": ("SUPPLIER_QUOTATION", "SUPPLIER_COMMUNICATION", "PURCHASE"),
-    "customer": ("CUSTOMER_COMMUNICATION", "COMMERCIAL", "INVOICE"),
+    "customer": ("CUSTOMER_COMMUNICATION", "COMMERCIAL"),
+    "finance": ("FINANCE_ACCOUNTS", "INVOICE"),
+    "purchase_orders": ("PURCHASE_ORDER",),
     "project": ("PROJECT", "ENGINEERING"),
     "meetings_events": ("MEETING", "EVENT", "EXHIBITION"),
     "publications": ("PUBLICATIONS",),
     "information": ("INFORMATION", "INTERNAL"),
+    "dubious": ("DUBIOUS",),
 }
 WORK_LIST_TAB_ALIASES: dict[str, str] = {"supplier_quotes": "suppliers"}
 
@@ -131,6 +171,12 @@ BUSINESS_INTENTS: tuple[str, ...] = (
     "invite_to_exhibition",
     "provide_invoice",
     "request_payment",
+    "confirm_payment",
+    "provide_receipt",
+    "request_finance_approval",
+    "report_discrepancy",
+    "tax_compliance",
+    "reconciliation_update",
     "discuss_commercial_terms",
     "place_purchase_order",
     "request_purchase",
@@ -156,7 +202,7 @@ BUSINESS_INTENTS: tuple[str, ...] = (
 
 UrgencyLiteral = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE", "UNKNOWN"]
 PartyLiteral = Literal["customer", "supplier", "internal", "other_external", "unknown"]
-CLASSIFIER_VERSION = "v2"
+CLASSIFIER_VERSION = "v4"
 
 
 class CategoryScore(BaseModel):
@@ -224,6 +270,9 @@ class ClassificationResult(BaseModel):
         if self.primary_category == "FOLLOW_UP":
             self.primary_category = "UNKNOWN"
             self.is_follow_up = True
+        # IGNORE / DUBIOUS are manual-only — never accept them from the model.
+        if self.primary_category in MANUAL_ONLY_CATEGORIES:
+            self.primary_category = "UNKNOWN"
         return self
 
 

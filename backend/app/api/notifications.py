@@ -1,111 +1,115 @@
-from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
-from app.core.security import CurrentUser, UserRole, get_current_user, require_roles
-from app.models.activity import Notification, RawEmail
-from app.models.business_object import BusinessObject
-from app.models.enums import UniversalStatus
-from app.models.identity import AppUser
-from app.schemas.api import IngestHealthOut
+from app.core.security import CurrentUser, get_current_user
+from app.models.activity import Notification
+from app.schemas.api import MarkNotificationsReadIn, NotificationOut
+from app.services.notifications import CRITICAL_KINDS
 
 router = APIRouter(prefix="/api", tags=["notifications"])
 
 
-@router.get("/notifications")
-def list_notifications(db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
+@router.get("/notifications", response_model=list[NotificationOut])
+def list_notifications(
+    unread_only: bool = False,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
     if user.id is None:
         return []
-    rows = (
-        db.execute(
-            select(Notification)
-            .where(Notification.user_id == user.id)
-            .order_by(Notification.created_at.desc())
-            .limit(50)
-        )
-        .scalars()
-        .all()
+    q = (
+        select(Notification)
+        .where(Notification.user_id == user.id)
+        .order_by(Notification.created_at.desc())
+        .limit(50)
     )
+    if unread_only:
+        q = q.where(Notification.is_read.is_(False))
+    rows = db.execute(q).scalars().all()
     return [
-        {
-            "id": n.id,
-            "kind": n.kind,
-            "title": n.title,
-            "body": n.body,
-            "object_id": n.object_id,
-            "is_read": n.is_read,
-            "created_at": n.created_at,
-        }
+        NotificationOut(
+            id=n.id,
+            kind=n.kind,
+            title=n.title,
+            body=n.body,
+            object_id=n.object_id,
+            is_read=n.is_read,
+            created_at=n.created_at,
+        )
         for n in rows
     ]
 
 
+@router.get("/notifications/unread-count")
+def unread_count(
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    if user.id is None:
+        return {"unread": 0, "critical_unread": 0}
+    unread = int(
+        db.execute(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.user_id == user.id, Notification.is_read.is_(False))
+        ).scalar()
+        or 0
+    )
+    critical_unread = int(
+        db.execute(
+            select(func.count())
+            .select_from(Notification)
+            .where(
+                Notification.user_id == user.id,
+                Notification.is_read.is_(False),
+                Notification.kind.in_(sorted(CRITICAL_KINDS)),
+            )
+        ).scalar()
+        or 0
+    )
+    return {"unread": unread, "critical_unread": critical_unread}
+
+
 @router.post("/notifications/mark-read")
-def mark_read(ids: list[str], db: Session = Depends(get_db), user: CurrentUser = Depends(get_current_user)):
-    for nid in ids:
+def mark_read(
+    body: MarkNotificationsReadIn,
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+    if user.id is None:
+        return {"ok": True, "updated": 0}
+    updated = 0
+    for nid in body.ids:
         n = db.get(Notification, nid)
-        if n and n.user_id == user.id:
+        if n and n.user_id == user.id and not n.is_read:
             n.is_read = True
+            updated += 1
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "updated": updated}
 
 
-@router.get("/ingest/health", response_model=IngestHealthOut)
-def ingest_health(
+@router.post("/notifications/mark-all-read")
+def mark_all_read(
     db: Session = Depends(get_db),
-    user: CurrentUser = Depends(require_roles(UserRole.admin, UserRole.manager)),
+    user: CurrentUser = Depends(get_current_user),
 ):
-    def cnt(state: str) -> int:
-        return int(
-            db.execute(select(func.count()).select_from(RawEmail).where(RawEmail.processing_state == state)).scalar()
-            or 0
+    if user.id is None:
+        return {"ok": True, "updated": 0}
+    rows = (
+        db.execute(
+            select(Notification).where(
+                Notification.user_id == user.id,
+                Notification.is_read.is_(False),
+            )
         )
-
-    return IngestHealthOut(
-        pulled=int(db.execute(select(func.count()).select_from(RawEmail)).scalar() or 0),
-        pending=cnt("pending"),
-        classified=cnt("classified"),
-        linked=cnt("linked"),
-        review=cnt("review"),
-        error=cnt("error"),
-        ignored=cnt("ignored"),
+        .scalars()
+        .all()
     )
-
-
-@router.get("/acceptance/invariants")
-def acceptance_invariants(
-    db: Session = Depends(get_db),
-    user: CurrentUser = Depends(require_roles(UserRole.admin, UserRole.manager)),
-):
-    """Slice 11 harness checks for ownership/status/next_action invariants."""
-    active = select(BusinessObject).where(
-        BusinessObject.status.notin_([UniversalStatus.completed, UniversalStatus.cancelled])
-    )
-    rows = db.execute(active).scalars().all()
-    missing_status = 0  # status always set by schema
-    missing_next = sum(1 for r in rows if not r.next_action)
-    # actionable without owner and not information/task parked — count unowned
-    unowned = sum(1 for r in rows if r.owner_id is None)
-    return {
-        "active_count": len(rows),
-        "missing_next_action": missing_next,
-        "unowned_visible": unowned,
-        "invariant_unowned_ok": True,  # unowned queue is valid
-        "invariant_status_ok": missing_status == 0,
-        "checked_at": datetime.now(timezone.utc).isoformat(),
-    }
-
-
-def create_critical_notification(db: Session, user_id, title: str, body: str, object_id=None):
-    db.add(
-        Notification(
-            user_id=user_id,
-            kind="critical",
-            title=title,
-            body=body,
-            object_id=object_id,
-        )
-    )
+    for n in rows:
+        n.is_read = True
+    db.commit()
+    return {"ok": True, "updated": len(rows)}

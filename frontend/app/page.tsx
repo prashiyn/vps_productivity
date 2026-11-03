@@ -1,4 +1,20 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+import { isManagerRole, useMe } from "@/lib/auth";
+
 export default function HomePage() {
+  const { data: me, isLoading } = useMe();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (isLoading) return;
+    if (me?.authenticated && !isManagerRole(me.role)) {
+      router.replace("/my-work");
+    }
+  }, [isLoading, me, router]);
+
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">Work Control Tower</h1>

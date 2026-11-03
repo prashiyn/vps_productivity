@@ -1,5 +1,11 @@
 # 10 — Phase 2: Business Threads (Functional & Build Spec)
 
+> **Superseded for current build by `13_PHASE2_BUSINESS_THREAD_SPECS.md`.** This file
+> remains the original slice plan (Slices 12–18). Where it still says “seven object
+> types”, or that `ENGINEERING` becomes `information`, follow doc 13: the engine already
+> has `engineering`, `purchase`, `purchase_order`, and `finance_accounts`, and the
+> classifier label lives in `primary_category` (not `category_bucket`).
+
 Phase 1 is live: emails are ingested, classified, summarised (category-aware), owned via
 **assignees**, statused, and tagged for follow-up. The system gives **visibility**. Phase 2
 turns visibility into **worked cases** — an owner can run an RFQ or a service request to
@@ -42,8 +48,14 @@ classifier outputs and are **not** new object types. Optional Phase 2 denormaliz
 | SUPPLIER_QUOTATION | `supplier_quote` |
 | MEETING | `meeting` |
 | EVENT · EXHIBITION | `event` |
-| SUPPLIER_COMMUNICATION · CUSTOMER_COMMUNICATION · INFORMATION · PUBLICATIONS · INVOICE · COMMERCIAL · PURCHASE · ENGINEERING · PROJECT · INTERNAL | `information` |
-| PERSONAL · IRRELEVANT | ignored — never an object |
+| SUPPLIER_COMMUNICATION · CUSTOMER_COMMUNICATION · INFORMATION · PUBLICATIONS · INTERNAL | `information` |
+| INVOICE · FINANCE_ACCOUNTS · COMMERCIAL | `finance_accounts` |
+| PURCHASE | `purchase` |
+| PURCHASE_ORDER | `purchase_order` |
+| ENGINEERING · PROJECT | `engineering` |
+| PERSONAL · IRRELEVANT | ignored — never an object (AI may emit) |
+| IGNORE | ignored — never an object (**manual only**) |
+| DUBIOUS | information — parks uncertain mail (**manual only**; Work List Dubious tab) |
 | UNKNOWN | no auto object (triage / review path) |
 
 Work List tabs filter by **classifier label**, not by inventing per-tab object types.

@@ -38,7 +38,7 @@ never duplicate these.
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | text | Human-readable, type-prefixed, e.g. `RFQ-2026-00427`, `SRV-2026-00112` |
-| `object_type` | enum | `rfq` · `service_request` · `supplier_quote` · `meeting` · `event` · `information` · `task` |
+| `object_type` | enum | `rfq` · `service_request` · `supplier_quote` · `meeting` · `event` · `information` · `task` · `purchase_order` · `purchase` · `finance_accounts` · `engineering` |
 | `title` | text | Short human title, AI-suggested, human-editable |
 | `description` | longtext | Free-form summary of what this object is |
 | `organization_id` | link → `organization` | The customer/supplier/other party |
@@ -81,7 +81,7 @@ never duplicate these.
 
 ## 3. Object type catalogue
 
-### MVP object types (build all seven — they are cheap once the engine exists)
+### MVP object types (engine catalogue)
 
 1. RFQ / Quotation Opportunity
 2. Service Request
@@ -90,11 +90,15 @@ never duplicate these.
 5. Event / Invitation
 6. Information
 7. Task
+8. Purchase Order
+9. Purchase (pre-PO procurement)
+10. Finance / Accounts (invoice + finance + commercial)
+11. Engineering / Project
 
 ### Post-MVP object types (roadmap only — do not build now)
 
-Purchase · Sales Order · Project · Complaint · Payment / commercial follow-up · Tender ·
-Exhibition (as a richer object) · Vendor development · Engineering request · Internal
+Sales Order · Complaint (as richer type) · Tender ·
+Exhibition (as a richer object) · Vendor development · Internal
 decision · Approval · Contract · CAPEX opportunity.
 
 ---

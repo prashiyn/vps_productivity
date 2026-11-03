@@ -1,3 +1,9 @@
+"""Thread enrichment: propose field updates / tasks, apply only on confirm."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -7,12 +13,52 @@ from app.core.db import get_db
 from app.core.security import CurrentUser, get_current_user
 from app.models.activity import Activity, Document
 from app.models.business_object import BusinessObject
-from app.models.enums import ActivityType, ObjectType, SourceType, TaskStatus
+from app.models.enums import ActivityType, SourceType
+from app.schemas.ai_contracts import EnrichmentResult, ObjectContext
 from app.schemas.api import EnrichmentConfirmIn, EnrichmentIn, EnrichmentProposalOut
-from app.services import object_engine
-from app.services.rbac import user_can_view_object
+from app.services.enrichment_apply import apply_enrichment_confirm
+from app.services.rbac import (
+    filter_member_enrichment_fields,
+    is_manager,
+    user_can_view_object,
+    validate_member_due_enrichment,
+)
 
 router = APIRouter(prefix="/api/objects", tags=["enrichment"])
+logger = logging.getLogger(__name__)
+
+KIND_TO_ACTIVITY: dict[str, ActivityType] = {
+    "note": ActivityType.note,
+    "phone_call": ActivityType.phone_call,
+    "verbal_conversation": ActivityType.verbal_conversation,
+}
+
+
+def _object_context(obj: BusinessObject) -> ObjectContext:
+    return ObjectContext(
+        object_code=obj.code,
+        object_type=obj.object_type.value if hasattr(obj.object_type, "value") else str(obj.object_type),
+        title=obj.title,
+        organization_name=obj.entity_name,
+        status=obj.status.value if hasattr(obj.status, "value") else str(obj.status),
+        details={
+            "priority": obj.priority.value if hasattr(obj.priority, "value") else str(obj.priority),
+            "next_action": obj.next_action,
+            "due_at": obj.due_at.isoformat() if obj.due_at else None,
+        },
+    )
+
+
+def _run_parse_enrichment(obj: BusinessObject, text: str, kind: str) -> EnrichmentResult:
+    from app.ai.service import get_ai_service
+
+    ai = get_ai_service()
+    result = ai.parse_enrichment(_object_context(obj), text)
+    if not isinstance(result, EnrichmentResult):
+        result = EnrichmentResult.model_validate(result)
+    if kind in KIND_TO_ACTIVITY:
+        result.activity_type = kind
+    return result
 
 
 @router.post("/{object_id}/enrich", response_model=EnrichmentProposalOut)
@@ -25,37 +71,38 @@ def enrich(
     obj = db.get(BusinessObject, object_id)
     if not obj or not user_can_view_object(db, user, obj):
         raise HTTPException(404)
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, detail="text is required")
+    kind = body.kind if body.kind in KIND_TO_ACTIVITY else "note"
+
     try:
-        from app.ai.service import get_ai_service
-
-        ai = get_ai_service()
-        result = ai.parse_enrichment(
-            {"code": obj.code, "title": obj.title, "object_type": obj.object_type.value},
-            body.text,
-        )
-        data = result.model_dump() if hasattr(result, "model_dump") else result
-    except Exception:
-        data = {
-            "summary": body.text[:200],
-            "field_updates": [],
-            "suggested_tasks": [],
-            "commitments": [],
-            "activity_type": body.kind,
-        }
-
-    atype = {
-        "note": ActivityType.note,
-        "phone_call": ActivityType.phone_call,
-        "verbal_conversation": ActivityType.verbal_conversation,
-    }.get(body.kind, ActivityType.note)
+        result = _run_parse_enrichment(obj, text, kind)
+        data = result.model_dump(mode="json")
+    except Exception as exc:
+        # Do not persist a fake empty proposal — that looks like "AI found no tasks".
+        logger.warning("parse_enrichment failed for %s: %s", obj.code, exc)
+        detail = str(exc)
+        if "RateLimitError" in type(exc).__name__ or "429" in detail or "RESOURCE_EXHAUSTED" in detail:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Enrichment AI is rate-limited right now (primary and fallback). "
+                    "Retry Parse & propose in a few minutes — your note was not saved."
+                ),
+            ) from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"Enrichment AI failed: {detail[:400]}",
+        ) from exc
 
     activity = Activity(
         object_id=obj.id,
         user_id=user.id,
-        activity_type=atype,
+        activity_type=KIND_TO_ACTIVITY[kind],
         source_type_val=SourceType.manual,
-        description=data.get("summary") or body.text[:240],
-        original_text=body.text,
+        description=data.get("summary") or text[:240],
+        original_text=text,
         ai_interpretation=data,
     )
     db.add(activity)
@@ -67,6 +114,7 @@ def enrich(
         field_updates=data.get("field_updates") or [],
         suggested_tasks=data.get("suggested_tasks") or [],
         commitments=data.get("commitments") or [],
+        confirmed=False,
     )
 
 
@@ -83,54 +131,39 @@ def confirm_enrichment(
         raise HTTPException(404)
     if not user_can_view_object(db, user, obj):
         raise HTTPException(404)
-    data = activity.ai_interpretation or {}
-    if body.apply_field_updates:
-        for fu in data.get("field_updates") or []:
-            field = fu.get("field")
-            value = fu.get("value")
-            if field in {"due_at", "priority", "owner_id", "status", "organization_id"}:
-                object_engine.update_load_bearing_field(
-                    db, obj, field, value, changed_by=user.id, reason="enrichment_confirm"
-                )
-            elif field == "next_action":
-                obj.next_action = value
-            elif field == "technical_requirements" and obj.object_type == ObjectType.rfq:
-                from app.models.details import RfqDetails
 
-                details = db.get(RfqDetails, obj.id)
-                if details:
-                    existing = details.technical_requirements or ""
-                    details.technical_requirements = (existing + "\n" + str(value)).strip()
-            elif field == "quotation_deadline" and obj.object_type == ObjectType.rfq:
-                from app.models.details import RfqDetails
-                from datetime import datetime
+    selected_fields = body.selected_fields
+    apply_fields = body.apply_field_updates
+    if apply_fields and not is_manager(user):
+        raw_updates = list((activity.ai_interpretation or {}).get("field_updates") or [])
+        if selected_fields is not None:
+            allow = set(selected_fields)
+            raw_updates = [fu for fu in raw_updates if fu.get("field") in allow]
+        filtered = filter_member_enrichment_fields(raw_updates, role=user.role)
+        validate_member_due_enrichment(
+            filtered, current_next_action=obj.next_action, role=user.role
+        )
+        selected_fields = [fu.get("field") for fu in filtered if fu.get("field")]
+        apply_fields = bool(selected_fields)
 
-                details = db.get(RfqDetails, obj.id)
-                if details and value:
-                    details.quotation_deadline = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-                    object_engine.change_due(db, obj, details.quotation_deadline, changed_by=user.id)
-    if body.apply_tasks:
-        for task in data.get("suggested_tasks") or []:
-            title = task.get("title") or "Task"
-            child = object_engine.create_business_object(
-                db,
-                object_type=ObjectType.task,
-                title=title,
-                owner_id=(body.task_assignees or {}).get(title) or user.id,
-                source_type=SourceType.manual,
-                details={"parent_object_id": obj.id, "assignee_id": user.id, "task_status": TaskStatus.open},
-                created_by=user.id,
-            )
-            db.add(
-                Activity(
-                    object_id=obj.id,
-                    user_id=user.id,
-                    activity_type=ActivityType.task_created,
-                    description=f"Created task {child.code}: {title}",
-                )
-            )
+    try:
+        applied = apply_enrichment_confirm(
+            db,
+            obj,
+            activity,
+            user_id=user.id,
+            user_email=user.email,
+            apply_field_updates=apply_fields,
+            apply_tasks=body.apply_tasks,
+            apply_commitments=body.apply_commitments,
+            selected_fields=selected_fields,
+            task_assignees=body.task_assignees,
+            refresh_summary=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "applied": applied}
 
 
 @router.post("/{object_id}/documents")
@@ -144,18 +177,19 @@ async def upload_document(
     if not obj or not user_can_view_object(db, user, obj):
         raise HTTPException(404)
     content = await file.read()
+    if not content:
+        raise HTTPException(400, detail="empty file")
+    filename = file.filename or "upload.bin"
     try:
         from app.services.storage import put_bytes
 
-        storage_ref, content_hash = put_bytes(file.filename or "upload.bin", content, file.content_type)
+        storage_ref, content_hash = put_bytes(filename, content, file.content_type)
     except Exception:
-        import hashlib
-
         content_hash = hashlib.sha256(content).hexdigest()
-        storage_ref = f"local/{object_id}/{content_hash}_{file.filename}"
+        storage_ref = f"local/{object_id}/{content_hash}_{filename}"
     doc = Document(
         object_id=object_id,
-        filename=file.filename or "upload.bin",
+        filename=filename,
         content_hash=content_hash,
         mime_type=file.content_type,
         storage_ref=storage_ref,
@@ -166,9 +200,10 @@ async def upload_document(
             object_id=object_id,
             user_id=user.id,
             activity_type=ActivityType.document_uploaded,
-            description=f"Uploaded {doc.filename}",
-            attachments=[{"filename": doc.filename, "storage_ref": storage_ref}],
+            description=f"Uploaded {filename}",
+            attachments=[{"filename": filename, "storage_ref": storage_ref}],
         )
     )
     db.commit()
-    return {"id": str(doc.id), "storage_ref": storage_ref}
+    db.refresh(doc)
+    return {"id": str(doc.id), "storage_ref": storage_ref, "filename": filename}
