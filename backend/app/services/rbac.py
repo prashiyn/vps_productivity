@@ -15,7 +15,7 @@ from app.models.business_object import BusinessObject
 from app.models.details import TaskDetails
 
 # Members may PATCH these on business_object (due_at only via enrichment).
-MEMBER_PATCH_FIELDS = frozenset({"next_action"})
+MEMBER_PATCH_FIELDS = frozenset({"next_action", "estimated_value", "owner_id"})
 
 # Enrichment field_updates members may confirm.
 MEMBER_ENRICHMENT_FIELDS = frozenset(
@@ -27,6 +27,11 @@ MEMBER_ENRICHMENT_FIELDS = frozenset(
         "description",
         "technical_requirements",
         "quotation_deadline",
+        "estimated_value",
+        "follow_up_at",
+        "follow_up_date",
+        "follow_up",
+        "follow_up_note",
     }
 )
 

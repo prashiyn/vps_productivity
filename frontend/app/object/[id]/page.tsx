@@ -529,10 +529,6 @@ function ObjectPageInner() {
       ? String(obj.estimated_value)
       : "";
   const valueDirty = quotedValue.trim() !== valueBaseline;
-  const ownerLabel =
-    (assignees.data || []).find((a) => a.id === obj.owner_id)?.label ||
-    obj.owner_label ||
-    "Unowned";
 
   return (
     <div className="space-y-6">
@@ -575,31 +571,24 @@ function ObjectPageInner() {
         <ClassificationStrip obj={obj} />
 
         <div className="mt-4 grid gap-3 rounded-lg border bg-white p-4 text-sm md:grid-cols-2 lg:grid-cols-4">
-          {manager ? (
-            <label className="block">
-              <span className="font-medium text-slate-500">Owner</span>
-              <select
-                className="mt-1 w-full rounded border bg-white px-2 py-1.5"
-                value={obj.owner_id || ""}
-                disabled={patch.isPending}
-                onChange={(e) =>
-                  patch.mutate({ owner_id: e.target.value || null })
-                }
-              >
-                <option value="">Unowned</option>
-                {(assignees.data || []).map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <div>
-              <div className="font-medium text-slate-500">Owner</div>
-              <div className="mt-1">{ownerLabel}</div>
-            </div>
-          )}
+          <label className="block">
+            <span className="font-medium text-slate-500">Owner</span>
+            <select
+              className="mt-1 w-full rounded border bg-white px-2 py-1.5"
+              value={obj.owner_id || ""}
+              disabled={patch.isPending}
+              onChange={(e) =>
+                patch.mutate({ owner_id: e.target.value || null })
+              }
+            >
+              <option value="">Unowned</option>
+              {(assignees.data || []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </label>
           {manager ? (
             <label className="block">
               <span className="font-medium text-slate-500">Status</span>
@@ -646,22 +635,14 @@ function ObjectPageInner() {
           )}
           <label className="block">
             <span className="font-medium text-slate-500">Quoted value (₹)</span>
-            {manager ? (
-              <input
-                type="text"
-                inputMode="decimal"
-                className="mt-1 w-full rounded border bg-white px-2 py-1.5 tabular-nums"
-                value={quotedValue}
-                onChange={(e) => setQuotedValue(e.target.value)}
-                placeholder="e.g. 2500000 or 25L"
-              />
-            ) : (
-              <div className="mt-1 rounded border bg-slate-50 px-2 py-1.5 tabular-nums">
-                {obj.estimated_value != null
-                  ? `₹ ${Number(obj.estimated_value).toLocaleString("en-IN")}`
-                  : "—"}
-              </div>
-            )}
+            <input
+              type="text"
+              inputMode="decimal"
+              className="mt-1 w-full rounded border bg-white px-2 py-1.5 tabular-nums"
+              value={quotedValue}
+              onChange={(e) => setQuotedValue(e.target.value)}
+              placeholder="e.g. 2500000 or 25L"
+            />
           </label>
           <label className="block">
             <span className="font-medium text-slate-500">Due date</span>
@@ -700,7 +681,9 @@ function ObjectPageInner() {
               className="w-full rounded bg-slate-900 px-3 py-1.5 text-white disabled:opacity-50"
               disabled={
                 patch.isPending ||
-                (manager ? !nextDirty && !dueDirty && !valueDirty : !nextDirty)
+                (manager
+                  ? !nextDirty && !dueDirty && !valueDirty
+                  : !nextDirty && !valueDirty)
               }
               onClick={() => {
                 if (manager) {
@@ -713,11 +696,17 @@ function ObjectPageInner() {
                   }
                   patch.mutate(body);
                 } else {
-                  patch.mutate({ next_action: nextAction.trim() || null });
+                  const body: Record<string, unknown> = {
+                    next_action: nextAction.trim() || null,
+                  };
+                  if (valueDirty && quotedValue.trim()) {
+                    body.estimated_value = quotedValue.trim();
+                  }
+                  patch.mutate(body);
                 }
               }}
             >
-              {manager ? "Save next / due / value" : "Save next step"}
+              {manager ? "Save next / due / value" : "Save next step / value"}
             </button>
             {!manager && (
               <p className="text-xs text-slate-500">
@@ -1015,6 +1004,11 @@ function ObjectPageInner() {
                     "description",
                     "technical_requirements",
                     "quotation_deadline",
+                    "estimated_value",
+                    "follow_up_at",
+                    "follow_up_date",
+                    "follow_up",
+                    "follow_up_note",
                   ]);
                   const updates = (proposal.field_updates || []).filter(
                     (fu) => manager || MEMBER_OK.has(fu.field)
@@ -1106,6 +1100,32 @@ function ObjectPageInner() {
                 )}
               </span>
             </label>
+            {(() => {
+              const fuAt = (proposal.field_updates || []).find((fu) =>
+                ["follow_up_at", "follow_up_date", "follow_up"].includes(fu.field)
+              );
+              const fuNote = (proposal.field_updates || []).find(
+                (fu) => fu.field === "follow_up_note"
+              );
+              const fuTask = (proposal.suggested_tasks || []).find((t) => {
+                const title = (t.title || "").toLowerCase();
+                return (
+                  Boolean(t.due) &&
+                  (title.includes("follow up") ||
+                    title.includes("follow-up") ||
+                    title.includes("followup"))
+                );
+              });
+              const when = fuAt?.value ?? fuTask?.due;
+              if (!when) return null;
+              return (
+                <p className="rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-xs text-sky-900">
+                  Confirm will also schedule a dated follow-up for{" "}
+                  <strong>{String(when).slice(0, 10)}</strong>
+                  {fuNote?.value ? ` — ${String(fuNote.value)}` : ""}.
+                </p>
+              );
+            })()}
             <button
               type="button"
               className="rounded bg-emerald-800 px-3 py-1.5 text-sm text-white disabled:opacity-50"

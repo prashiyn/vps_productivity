@@ -9,52 +9,58 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from app.migration_idempotent import create_index_if_missing, has_table
+
 
 def upgrade() -> None:
-    op.create_table(
-        "operator_label",
-        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("kind", sa.Text(), nullable=False),
-        sa.Column("key", sa.Text(), nullable=False),
-        sa.Column("label", sa.Text(), nullable=False),
-        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
-        sa.Column("sort_order", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column(
-            "config",
-            postgresql.JSONB(astext_type=sa.Text()),
-            nullable=False,
-            server_default=sa.text("'{}'::jsonb"),
-        ),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.UniqueConstraint("kind", "key", name="uq_operator_label_kind_key"),
+    if not has_table("operator_label"):
+        op.create_table(
+            "operator_label",
+            sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
+            sa.Column("kind", sa.Text(), nullable=False),
+            sa.Column("key", sa.Text(), nullable=False),
+            sa.Column("label", sa.Text(), nullable=False),
+            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+            sa.Column("sort_order", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column(
+                "config",
+                postgresql.JSONB(astext_type=sa.Text()),
+                nullable=False,
+                server_default=sa.text("'{}'::jsonb"),
+            ),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
+            sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
+            sa.UniqueConstraint("kind", "key", name="uq_operator_label_kind_key"),
+        )
+    create_index_if_missing(
+        "idx_operator_label_kind_active", "operator_label", ["kind", "is_active"]
     )
-    op.create_index("idx_operator_label_kind_active", "operator_label", ["kind", "is_active"])
 
-    op.create_table(
-        "business_object_tag",
-        sa.Column(
-            "object_id",
-            postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("business_object.id", ondelete="CASCADE"),
-            primary_key=True,
-        ),
-        sa.Column(
-            "tag_id",
-            postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("operator_label.id", ondelete="CASCADE"),
-            primary_key=True,
-        ),
-        sa.Column(
-            "created_by",
-            postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("app_user.id", ondelete="SET NULL"),
-            nullable=True,
-        ),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
-        sa.UniqueConstraint("object_id", "tag_id", name="uq_business_object_tag"),
-    )
-    op.create_index("idx_business_object_tag_tag", "business_object_tag", ["tag_id"])
+    if not has_table("business_object_tag"):
+        op.create_table(
+            "business_object_tag",
+            sa.Column(
+                "object_id",
+                postgresql.UUID(as_uuid=True),
+                sa.ForeignKey("business_object.id", ondelete="CASCADE"),
+                primary_key=True,
+            ),
+            sa.Column(
+                "tag_id",
+                postgresql.UUID(as_uuid=True),
+                sa.ForeignKey("operator_label.id", ondelete="CASCADE"),
+                primary_key=True,
+            ),
+            sa.Column(
+                "created_by",
+                postgresql.UUID(as_uuid=True),
+                sa.ForeignKey("app_user.id", ondelete="SET NULL"),
+                nullable=True,
+            ),
+            sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()")),
+            sa.UniqueConstraint("object_id", "tag_id", name="uq_business_object_tag"),
+        )
+    create_index_if_missing("idx_business_object_tag_tag", "business_object_tag", ["tag_id"])
 
     # Seed defaults (stable UUIDs for idempotent re-runs are not required; gen_random_uuid).
     op.execute(

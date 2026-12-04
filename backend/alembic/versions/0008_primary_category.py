@@ -8,11 +8,19 @@ depends_on = None
 from alembic import op
 import sqlalchemy as sa
 
+from app.migration_idempotent import add_column_if_missing, create_index_if_missing
+
 
 def upgrade() -> None:
-    op.add_column("business_object", sa.Column("primary_category", sa.Text(), nullable=True))
-    op.add_column("business_object", sa.Column("summary_family", sa.Text(), nullable=True))
-    op.create_index("idx_bo_primary_category", "business_object", ["primary_category"])
+    add_column_if_missing(
+        "business_object", sa.Column("primary_category", sa.Text(), nullable=True)
+    )
+    add_column_if_missing(
+        "business_object", sa.Column("summary_family", sa.Text(), nullable=True)
+    )
+    create_index_if_missing(
+        "idx_bo_primary_category", "business_object", ["primary_category"]
+    )
 
     # First classifier label chronologically, then manual overrides win.
     op.execute(

@@ -34,6 +34,8 @@ def _svc(**task_extra) -> LiteLLMAIService:
         gemini_api_key="gem-test-key",
         groq_api_key="gsk-test",
         groq_api_keys=["gsk-test"],
+        groq_api_keys_interactive=["gsk-enrich"],
+        groq_api_keys_fallback=["gsk-fallback"],
         jev_api_key="",
         groq_free=True,
         redis_url="redis://localhost:6379/0",
@@ -65,6 +67,9 @@ def test_overflow_to_gemini_when_groq_rate_limited():
     assert text == "fallback-json"
     assert model == "gemini/gemini-3.1-flash-lite"
     assert completion.call_args.kwargs["model"] == "gemini/gemini-3.1-flash-lite"
+    # Gemini 3.x rejects temperature — must omit, not send 0/1.0.
+    assert "temperature" not in completion.call_args.kwargs
+    assert completion.call_args.kwargs.get("drop_params") is True
     assert completion.call_count == 1
 
 
@@ -78,8 +83,46 @@ def test_uses_groq_when_slot_available():
     assert text == "primary-json"
     assert model == "groq/qwen/qwen3.8-27b"
     assert wait.call_args.kwargs.get("max_wait_seconds") == 3.0
+    assert wait.call_args.kwargs.get("api_keys") == ["gsk-test"]
     assert completion.call_args.kwargs["model"] == "groq/qwen/qwen3.8-27b"
     assert completion.call_args.kwargs["api_key"] == "gsk-test"
+
+
+def test_enrichment_uses_interactive_groq_pool():
+    cfg = {
+        "tasks": {
+            "parse_enrichment": {
+                "model": "groq/openai/gpt-oss-120b",
+                "temperature": 0,
+                "groq_pool": "interactive",
+                "fallback_model": "gemini/gemini-3.8-flash",
+                "fallback_on": "groq_rate_limit",
+                "fallback_wait_seconds": 3,
+            },
+            "classify": {"model": "groq/qwen/qwen3.8-27b", "temperature": 0},
+        },
+        "groq_rate_limits": {"max_wait_seconds": 90},
+    }
+    settings = SimpleNamespace(
+        openai_api_key="",
+        anthropic_api_key="",
+        gemini_api_key="gem-test-key",
+        groq_api_key="gsk-test",
+        groq_api_keys=["gsk-test"],
+        groq_api_keys_interactive=["gsk-enrich"],
+        groq_api_keys_fallback=["gsk-fallback"],
+        jev_api_key="",
+        groq_free=True,
+        redis_url="redis://localhost:6379/0",
+        load_llm_config=lambda: cfg,
+    )
+    svc = LiteLLMAIService(settings)
+    with (
+        patch("app.ai.groq_rate_limit.maybe_wait_for_groq", return_value="gsk-enrich") as wait,
+        patch("litellm.completion", return_value=_fake_response('{"ok":true}')),
+    ):
+        svc._complete("parse_enrichment", "sys", "user")
+    assert wait.call_args.kwargs.get("api_keys") == ["gsk-enrich"]
 
 
 def test_overflow_on_provider_429_after_reserve():
@@ -98,6 +141,27 @@ def test_overflow_on_provider_429_after_reserve():
     assert text == "after-429"
     assert model == "gemini/gemini-3.1-flash-lite"
     assert completion.call_count == 2
+
+
+def test_groq_fallback_uses_dedicated_fallback_key():
+    svc = _svc(fallback_model="groq/openai/gpt-oss-20b")
+    wait = MagicMock(
+        side_effect=[
+            RateLimitWaitError("tpm", retry_after=40, dimension="tpm"),
+            "gsk-fallback",
+        ]
+    )
+    with (
+        patch("app.ai.groq_rate_limit.maybe_wait_for_groq", wait),
+        patch("litellm.completion", return_value=_fake_response("fb-json")) as completion,
+    ):
+        text, model = svc._complete("classify", "sys", "user")
+    assert text == "fb-json"
+    assert model == "groq/openai/gpt-oss-20b"
+    assert wait.call_count == 2
+    assert wait.call_args_list[1].kwargs.get("api_keys") == ["gsk-fallback"]
+    assert completion.call_args.kwargs["api_key"] == "gsk-fallback"
+    assert completion.call_args.kwargs["model"] == "groq/openai/gpt-oss-20b"
 
 
 def test_no_overflow_without_gemini_key_raises():

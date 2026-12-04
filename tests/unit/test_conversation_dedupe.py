@@ -11,6 +11,8 @@ from app.models.activity import EmailThread, RawEmail, RawEmailMailbox
 from app.models.enums import ObjectType
 from app.services.conversation_dedupe import (
     body_fingerprint,
+    calendar_event_key,
+    find_calendar_invite_object,
     find_cross_mailbox_bridge_thread,
     find_near_duplicate_object,
     find_subject_thread_object,
@@ -41,6 +43,29 @@ def test_normalize_subject_strips_external_and_nested_re():
         "sno2 samples"
     )
     assert normalize_subject("[External] SnO2 samples") == "sno2 samples"
+
+
+def test_normalize_subject_strips_google_calendar_invitee_tail():
+    a = normalize_subject(
+        "Invitation: Ultrasonic Cleaning Machine Requirements @ Wed Nov 4, 2026 3:30pm - 4:30pm (IST) (Prashanth Narayan)"
+    )
+    b = normalize_subject(
+        "Invitation: Ultrasonic Cleaning Machine Requirements @ Wed Nov 4, 2026 3:30pm - 4:30pm (GMT+5:30) (Ajayanirudh S)"
+    )
+    c = normalize_subject(
+        "Accepted: Ultrasonic Cleaning Machine Requirements @ Wed Nov 4, 2026 3:30pm - 4:30pm (IST) (Narayan Giri)"
+    )
+    assert a == b == c == "ultrasonic cleaning machine requirements"
+
+
+def test_calendar_event_key_uses_meet_code():
+    body = (
+        "Ultrasonic Cleaning Machine Requirements\n"
+        "Join with Google Meet\nhttps://meet.google.com/gue-pacx-pzp?hs=224&eid=PERSONAL\n"
+    )
+    assert calendar_event_key(subject="Invitation: X @ Wed", body_text=body) == (
+        "meet:gue-pacx-pzp"
+    )
 
 
 def test_body_fingerprint_stable():
@@ -270,3 +295,64 @@ def test_near_duplicate_skips_different_recipients(db_session: Session):
     db_session.add_all([first, second])
     db_session.flush()
     assert find_near_duplicate_object(db_session, second) is None
+
+
+def test_calendar_invite_copies_coalesce_on_meet_code(db_session: Session):
+    """Google Calendar unique Message-IDs + personalized bodies still share Meet room."""
+    now = datetime.now(timezone.utc)
+    organizer = f"n.giri@{_DOMAIN}"
+    title = "Ultrasonic Cleaning Machine Requirements"
+    meet = f"zzz-{uuid.uuid4().hex[:4]}-aaa"
+    body_a = (
+        f"{title}\nWednesday Nov 4, 2026\n"
+        f"https://meet.google.com/{meet}?hs=224&eid=TOKEN_A\nOrganizer\n"
+    )
+    body_b = (
+        f"{title}\nWednesday Nov 4, 2026\n"
+        f"https://meet.google.com/{meet}?hs=224&eid=TOKEN_B\nOrganizer\n"
+    )
+    obj = create_business_object(
+        db_session, object_type=ObjectType.meeting, title=title, next_action="Attend"
+    )
+    db_session.flush()
+    first = RawEmail(
+        rfc_message_id=f"calendar-{uuid.uuid4().hex}@google.com",
+        from_email=organizer,
+        to_emails=[f"prashanth@{_DOMAIN}"],
+        subject=f"Invitation: {title} @ Wed Nov 4, 2026 3:30pm - 4:30pm (IST) (Prashanth)",
+        body_text=body_a,
+        received_at=now,
+        object_id=obj.id,
+        processing_state="classified",
+        first_mailbox=f"prashanth@{_DOMAIN}",
+    )
+    second = RawEmail(
+        rfc_message_id=f"calendar-{uuid.uuid4().hex}@google.com",
+        from_email=organizer,
+        to_emails=[f"aithal@{_DOMAIN}"],
+        subject=f"Invitation: {title} @ Wed Nov 4, 2026 3:30pm - 4:30pm (IST) (aithal)",
+        body_text=body_b,
+        received_at=now + timedelta(seconds=2),
+        processing_state="pending",
+        first_mailbox=f"aithal@{_DOMAIN}",
+    )
+    accepted = RawEmail(
+        rfc_message_id=f"calendar-{uuid.uuid4().hex}@google.com",
+        from_email=f"prashanth@{_DOMAIN}",
+        to_emails=[organizer],
+        subject=f"Accepted: {title} @ Wed Nov 4, 2026 3:30pm - 4:30pm (IST) (Narayan)",
+        body_text=body_a,
+        received_at=now + timedelta(hours=1),
+        processing_state="pending",
+        first_mailbox=organizer,
+    )
+    db_session.add_all([first, second, accepted])
+    db_session.flush()
+
+    assert body_fingerprint(body_a) != body_fingerprint(body_b)
+    assert find_near_duplicate_object(db_session, second) is None
+    hit = find_calendar_invite_object(db_session, second)
+    assert hit is not None and hit.id == obj.id
+    rsvp = find_calendar_invite_object(db_session, accepted)
+    assert rsvp is not None and rsvp.id == obj.id
+    assert find_subject_thread_object(db_session, accepted) is not None

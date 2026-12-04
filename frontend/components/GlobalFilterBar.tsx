@@ -11,6 +11,13 @@ import {
 
 const FILTER_PATHS = ["/work", "/triage", "/my-work"];
 
+type Assignee = {
+  id: string;
+  label: string;
+  is_active: boolean;
+  show_in_picker?: boolean;
+};
+
 function localPart(email: string) {
   const at = email.indexOf("@");
   return at > 0 ? email.slice(0, at) : email;
@@ -31,6 +38,15 @@ export function GlobalFilterBar() {
     enabled: show && manager,
     staleTime: 60_000,
   });
+  const assignees = useQuery({
+    queryKey: ["assignees", "filter-bar"],
+    queryFn: () => apiGet<Assignee[]>("/api/admin/assignees"),
+    enabled: show,
+    staleTime: 60_000,
+  });
+  const ownerOptions = (assignees.data || []).filter(
+    (a) => a.is_active && a.show_in_picker !== false
+  );
 
   if (!show) return null;
 
@@ -68,7 +84,7 @@ export function GlobalFilterBar() {
             Clear filters
           </button>
         </div>
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <label className="flex flex-col gap-1 text-xs text-slate-600">
             Company
             <input
@@ -106,6 +122,35 @@ export function GlobalFilterBar() {
               onChange={(e) => patch({ toDate: e.target.value })}
             />
           </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-600">
+            Owner
+            <select
+              className="rounded border bg-white px-2 py-1.5 text-sm text-slate-900"
+              value={filters.owner}
+              onChange={(e) => patch({ owner: e.target.value })}
+            >
+              <option value="all">All</option>
+              <option value="unassigned">Unassigned</option>
+              {ownerOptions.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-600">
+            Due date
+            <select
+              className="rounded border bg-white px-2 py-1.5 text-sm text-slate-900"
+              value={filters.due}
+              onChange={(e) => patch({ due: e.target.value as GlobalFilters["due"] })}
+            >
+              <option value="all">All</option>
+              <option value="unset">Not set</option>
+              <option value="set">Set</option>
+              <option value="overdue">Past due</option>
+            </select>
+          </label>
         </div>
         {manager && (
           <div className="flex flex-col gap-1.5">
@@ -136,6 +181,7 @@ export function GlobalFilterBar() {
         <p className="text-xs text-slate-500">
           Filters AND together. Keyword: <code className="text-slate-700">|</code> = OR,{" "}
           <code className="text-slate-700">+</code> = AND. Empty to-date = through today.
+          Owner and due date narrow the Work List (and Triage / My Work) the same way.
         </p>
       </div>
     </div>

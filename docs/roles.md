@@ -22,10 +22,13 @@ Match login → ownership by **email equality** (case-insensitive).
 
 ## Auth
 
-- Google OAuth only (local bypass when `GOOGLE_CLIENT_ID` is empty).
-- Allowed email domain: `GOOGLE_ALLOWED_DOMAIN` (production: `vpstechnics.in`).
+- Google OAuth (when `GOOGLE_CLIENT_ID` is set) **and** optional email/password on `app_user`.
+- Admin sets/resets passwords under **Users (login)**. Password login does not create users —
+  the `app_user` row must already exist and be active with a password hash.
+- Allowed email domain for Google: `GOOGLE_ALLOWED_DOMAIN` (production: `vpstechnics.in`).
 - New OAuth users default to `member` unless an Admin already created the row with another role.
 - Local no-OAuth shared `dev@…` user remains `manager` for diagnostics.
+- Sign-in UI: `/signin` (password form + Google when configured).
 
 ## Roles
 
@@ -66,26 +69,30 @@ No “Mark done” / status shortcuts on the member list.
 
 | Area | Member |
 |------|--------|
-| Owner / status / priority | Display only |
+| Owner | Reassign to another active assignee (direct save OK) |
+| Status / priority | Display only |
 | Classification | Hidden (no change) |
 | Email chain | **Shown** |
 | Next step | Editable (direct save OK) |
+| Quoted value (₹) | Editable (direct save OK) |
 | Due date | Change **only** via Enrichment confirm, together with next step (Q9) |
 | Type details | Editable |
 | Enrichment | Allowed; confirm applies only permitted fields (Q5-a) |
-| Tags / quotation-sent / reassign | Manager only |
+| Tags / quotation-sent | Manager only |
 
 Due colours: **orange** when due today; **red** when overdue.
 
 **Mutations (API)**
 
-Allowed patch fields: `next_action` only (plus type-details PATCH).
+Allowed patch fields: `next_action`, `estimated_value`, `owner_id` (plus type-details PATCH).
 
-Forbidden: `owner_id`, `status`, `priority`, `due_at` (direct), classification, party/company unless already allowed elsewhere for managers.
+Forbidden: `status`, `priority`, `due_at` (direct), classification, party/company unless already allowed elsewhere for managers.
 
-Enrichment confirm may apply: `next_action`, `due_at`, and non-load-bearing detail fields.  
-Must **not** apply: `owner_id`, `status`, `priority`.  
-If `due_at` is applied, the same confirm must also apply a non-empty `next_action` (or leave an already non-empty next_action unchanged only when `next_action` is explicitly included in the confirm set).
+Enrichment confirm may apply: `next_action`, `due_at`, `estimated_value`, `follow_up_at` /
+`follow_up_note`, and non-load-bearing detail fields.  
+Must **not** apply: `owner_id`, `status`, `priority` (owner change is direct PATCH only).  
+If `due_at` is applied, the same confirm must also apply a non-empty `next_action` (or leave an already non-empty next_action unchanged only when `next_action` is explicitly included in the confirm set).  
+Confirming a dated follow-up proposal schedules Phase 2 `follow_up_at` (My Work Follow-ups).
 
 **Digests**
 

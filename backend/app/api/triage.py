@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -122,7 +122,7 @@ def _candidates(db: Session, ws=None) -> list[RawEmail]:
         .order_by(RawEmail.received_at.desc().nullslast())
     )
     if ws is not None and ws.active():
-        query = apply_to_raw_email_query(query, ws)
+        query = apply_to_raw_email_query(query, ws, now=datetime.now(timezone.utc))
     rows = list(db.execute(query).scalars().all())
     if ws is not None and ws.company:
         rows = filter_raw_by_company(db, rows, ws.company)
@@ -260,6 +260,8 @@ def triage_summary(
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
     mailbox: list[str] | None = Query(None),
+    owner: str | None = Query(None),
+    due: str | None = Query(None),
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
@@ -270,6 +272,8 @@ def triage_summary(
         from_date=from_date,
         to_date=to_date,
         mailbox=mailbox,
+        owner=owner,
+        due=due,
     )
     rows = _candidates(db, ws)
     categories = classification_categories_for(db, [r.object_id for r in rows if r.object_id])
@@ -342,6 +346,8 @@ def list_triage(
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
     mailbox: list[str] | None = Query(None),
+    owner: str | None = Query(None),
+    due: str | None = Query(None),
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
@@ -360,6 +366,8 @@ def list_triage(
         from_date=from_date,
         to_date=to_date,
         mailbox=mailbox,
+        owner=owner,
+        due=due,
     )
     rows = _candidates(db, ws)
     categories = classification_categories_for(db, [r.object_id for r in rows if r.object_id])

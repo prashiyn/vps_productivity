@@ -417,6 +417,7 @@ class AppUserIn(BaseModel):
     full_name: str
     role: str = "member"
     is_active: bool = True
+    password: str | None = None
 
 
 class AppUserOut(BaseModel):
@@ -425,6 +426,12 @@ class AppUserOut(BaseModel):
     full_name: str
     role: str
     is_active: bool
+    has_password: bool = False
+
+
+class PasswordLoginIn(BaseModel):
+    email: str
+    password: str
 
 
 class TeamIn(BaseModel):

@@ -17,6 +17,8 @@ class AppUser(Base):
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[UserRole] = mapped_column(user_role_enum, default=UserRole.member)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Optional local login; Google OAuth users may leave this null.
+    password_hash: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

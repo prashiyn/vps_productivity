@@ -314,6 +314,59 @@ def refresh_ai_summary(db: Session, obj: BusinessObject, *, note_summary: str | 
     return obj.ai_summary
 
 
+_FOLLOW_UP_FIELDS = frozenset(
+    {"follow_up_at", "follow_up_date", "follow_up", "follow_up_note"}
+)
+
+
+def _is_follow_up_task_title(title: str) -> bool:
+    lower = title.lower()
+    return "follow up" in lower or "follow-up" in lower or "followup" in lower
+
+
+def extract_follow_up_schedule(
+    data: dict[str, Any],
+    *,
+    selected_fields: list[str] | None = None,
+) -> tuple[datetime | None, str | None]:
+    """Pull a dated follow-up from field_updates and/or follow-up-like suggested tasks."""
+    when: datetime | None = None
+    note: str | None = None
+    allow = set(selected_fields) if selected_fields is not None else None
+
+    for fu in data.get("field_updates") or []:
+        field = (fu.get("field") or "").strip()
+        if not field:
+            continue
+        if allow is not None and field not in allow:
+            continue
+        key = field.lower()
+        if key in {"follow_up_at", "follow_up_date", "follow_up"}:
+            parsed = parse_datetime(fu.get("value"))
+            if parsed is not None:
+                when = parsed
+        elif key == "follow_up_note":
+            text = str(fu.get("value") or "").strip()
+            if text:
+                note = text
+
+    if when is None:
+        for task in data.get("suggested_tasks") or []:
+            title = (task.get("title") or "").strip()
+            if not title or not _is_follow_up_task_title(title):
+                continue
+            parsed = parse_datetime(task.get("due"))
+            if parsed is None:
+                continue
+            when = parsed
+            note = note or title
+            break
+
+    if when is not None and not note:
+        note = (data.get("summary") or "").strip() or "Follow up"
+    return when, note
+
+
 def apply_enrichment_confirm(
     db: Session,
     obj: BusinessObject,
@@ -324,6 +377,7 @@ def apply_enrichment_confirm(
     apply_field_updates: bool = True,
     apply_tasks: bool = True,
     apply_commitments: bool = True,
+    apply_follow_up: bool = True,
     selected_fields: list[str] | None = None,
     task_assignees: dict[str, UUID] | None = None,
     refresh_summary: bool = True,
@@ -339,6 +393,7 @@ def apply_enrichment_confirm(
         "field_updates": [],
         "tasks": [],
         "commitments": [],
+        "follow_up": None,
         "summary_refreshed": False,
     }
 
@@ -348,6 +403,9 @@ def apply_enrichment_confirm(
             if not field:
                 continue
             if selected_fields is not None and field not in selected_fields:
+                continue
+            # Dated follow-up is applied via schedule_follow_up below.
+            if field.lower() in _FOLLOW_UP_FIELDS:
                 continue
             try:
                 if apply_field_update(db, obj, field, fu.get("value"), changed_by=user_id):
@@ -409,6 +467,33 @@ def apply_enrichment_confirm(
                 )
             )
             applied["commitments"].append(text)
+
+    # Schedule when the user is applying fields and/or tasks (same Confirm click).
+    if apply_follow_up and (apply_field_updates or apply_tasks):
+        when, note = extract_follow_up_schedule(data, selected_fields=selected_fields)
+        if when is not None:
+            from app.services.thread_phase2 import schedule_follow_up
+
+            try:
+                schedule_follow_up(
+                    db,
+                    obj,
+                    follow_up_at=when,
+                    note=note,
+                    owner_id=user_id,
+                    changed_by=user_id,
+                )
+                applied["follow_up"] = {
+                    "follow_up_at": when.isoformat(),
+                    "follow_up_note": note,
+                }
+                for key in ("follow_up_at", "follow_up_note"):
+                    if key not in applied["field_updates"]:
+                        applied["field_updates"].append(key)
+            except Exception as exc:
+                logger.warning(
+                    "enrichment follow-up schedule skipped for %s: %s", obj.code, exc
+                )
 
     if refresh_summary:
         note_summary = data.get("summary") if isinstance(data, dict) else None

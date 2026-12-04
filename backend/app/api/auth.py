@@ -1,11 +1,15 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from authlib.integrations.starlette_client import OAuth
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.config import Config
 
 from app.core.config import get_settings
 from app.core.db import get_db
+from app.models.identity import AppUser
+from app.schemas.api import PasswordLoginIn
+from app.services.passwords import verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 settings = get_settings()
@@ -24,16 +28,34 @@ oauth.register(
 )
 
 
+def _start_session(request: Request, *, email: str, name: str, picture: str = "") -> None:
+    request.session["user"] = {
+        "email": email.lower(),
+        "name": name,
+        "picture": picture or "",
+    }
+
+
+@router.get("/methods")
+def auth_methods():
+    """Which sign-in options the UI should show."""
+    return {
+        "google": bool((settings.google_client_id or "").strip()),
+        "password": True,
+        "allowed_domain": settings.google_allowed_domain,
+    }
+
+
 @router.get("/login")
 async def login(request: Request):
-    frontend = settings.cors_origins[0] if settings.cors_origins else "http://localhost:3010"
+    frontend = settings.frontend_url
     if not settings.google_client_id:
         # Dev fallback when OAuth not configured
-        request.session["user"] = {
-            "email": f"dev@{settings.google_allowed_domain}",
-            "name": "Dev User",
-            "picture": "",
-        }
+        _start_session(
+            request,
+            email=f"dev@{settings.google_allowed_domain}",
+            name="Dev User",
+        )
         return RedirectResponse(url=frontend)
     redirect_uri = settings.google_redirect_uri
     return await oauth.google.authorize_redirect(request, redirect_uri)
@@ -50,13 +72,43 @@ async def auth_callback(request: Request):
             {"detail": f"Email domain must be @{settings.google_allowed_domain}"},
             status_code=403,
         )
-    request.session["user"] = {
-        "email": email,
-        "name": info.get("name") or email,
-        "picture": info.get("picture") or "",
+    _start_session(
+        request,
+        email=email,
+        name=info.get("name") or email,
+        picture=info.get("picture") or "",
+    )
+    return RedirectResponse(url=settings.frontend_url)
+
+
+@router.post("/password")
+def password_login(
+    body: PasswordLoginIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Email + password sign-in (alongside Google OAuth)."""
+    email = (body.email or "").strip().lower()
+    password = body.password or ""
+    if not email or "@" not in email or not password:
+        raise HTTPException(400, "Email and password are required")
+    row = db.execute(
+        select(AppUser).where(func.lower(AppUser.email) == email)
+    ).scalar_one_or_none()
+    if (
+        row is None
+        or not row.is_active
+        or not row.password_hash
+        or not verify_password(password, row.password_hash)
+    ):
+        raise HTTPException(401, "Invalid email or password")
+    _start_session(request, email=row.email, name=row.full_name or row.email)
+    return {
+        "ok": True,
+        "email": row.email,
+        "name": row.full_name,
+        "role": row.role.value if hasattr(row.role, "value") else row.role,
     }
-    frontend = settings.cors_origins[0] if settings.cors_origins else "http://localhost:3000"
-    return RedirectResponse(url=frontend)
 
 
 @router.get("/me")
@@ -64,7 +116,6 @@ async def me(request: Request, db: Session = Depends(get_db)):
     user = request.session.get("user")
     if not user:
         return JSONResponse({"authenticated": False}, status_code=401)
-    from app.models.identity import AppUser
 
     email = user["email"]
     row = db.query(AppUser).filter(AppUser.email == email).one_or_none()

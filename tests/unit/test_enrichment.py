@@ -59,6 +59,19 @@ def test_mock_parse_enrichment_extracts_fields():
     assert any(c.party == "vps" for c in result.commitments)
 
 
+def test_mock_parse_enrichment_dated_follow_up():
+    ai = MockAIService()
+    result = ai.parse_enrichment(
+        ObjectContext(object_code="RFQ-2026-00002", object_type="rfq", title="Pump"),
+        "have to follow up on 8 Nov 2026",
+    )
+    fields = {fu.field: fu.value for fu in result.field_updates}
+    assert fields.get("follow_up_at") == "2026-11-08"
+    assert "follow_up_note" in fields
+    task = next(t for t in result.suggested_tasks if "Follow up" in t.title)
+    assert str(task.due).startswith("2026-11-08")
+
+
 def test_mock_parse_enrichment_matches_docs_06_example_shape():
     """docs/06 §7.3 example: technical_requirements + quotation_deadline + tasks."""
     ai = MockAIService()
@@ -152,6 +165,48 @@ def test_enrich_propose_surfaces_rate_limit_instead_of_empty_tasks(
         )
     ).scalars().all()
     assert n == []
+
+
+def test_enrich_confirm_schedules_dated_follow_up(db_session: Session, monkeypatch):
+    from app.api import enrichment as enrichment_api
+    from app.ai import service as ai_mod
+    from app.schemas.api import EnrichmentConfirmIn, EnrichmentIn
+
+    user, assignee = _user_and_assignee(db_session)
+    obj = create_business_object(
+        db_session,
+        object_type=ObjectType.rfq,
+        title="Follow up enrich",
+        owner_id=assignee.id,
+        created_by=user.id,
+    )
+    db_session.flush()
+    monkeypatch.setattr(ai_mod, "get_ai_service", lambda: MockAIService())
+    cu = _cu(user)
+
+    proposal = enrichment_api.enrich(
+        obj.id,
+        EnrichmentIn(text="have to follow up on 8 Nov 2026", kind="note"),
+        db=db_session,
+        user=cu,
+    )
+    result = enrichment_api.confirm_enrichment(
+        obj.id,
+        EnrichmentConfirmIn(
+            activity_id=proposal.activity_id,
+            apply_field_updates=True,
+            apply_tasks=True,
+            apply_commitments=False,
+        ),
+        db=db_session,
+        user=cu,
+    )
+    assert result["ok"] is True
+    assert result["applied"].get("follow_up")
+    db_session.refresh(obj)
+    assert obj.follow_up_at is not None
+    assert obj.follow_up_at.date().isoformat() == "2026-11-08"
+    assert obj.follow_up_owner_id == user.id
 
 
 def test_enrich_confirm_applies_audited_updates_tasks_summary(db_session: Session, monkeypatch):
@@ -418,7 +473,10 @@ def test_get_object_includes_tasks_and_commitments(db_session: Session, monkeypa
     proposal = enrichment_api.enrich(
         obj.id,
         EnrichmentIn(
-            text="follow up. We will send quote by 2026-11-20.",
+            text=(
+                "next_action: Send quote. follow up. "
+                "We will send quote by 2026-11-20."
+            ),
             kind="verbal_conversation",
         ),
         db=db_session,

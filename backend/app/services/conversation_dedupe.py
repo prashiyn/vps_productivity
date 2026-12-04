@@ -12,7 +12,7 @@ import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -59,11 +59,25 @@ _AUTO_REPLY_RE = re.compile(
     r"^\s*(automatic reply|auto:\s*reply|out of office)\s*:\s*",
     re.IGNORECASE,
 )
+# Google Calendar personalizes each invitee copy: unique Message-ID, subject
+# "Invitation: Title @ Wed … (IST) (Person Name)", and per-recipient body tokens.
+_CALENDAR_VERB_RE = re.compile(
+    r"^\s*(invitation|accepted|declined|tentative|updated|canceled|cancelled)\s*:\s*",
+    re.IGNORECASE,
+)
+_CALENDAR_WHEN_RE = re.compile(
+    r"\s+@\s+.+$",
+    re.IGNORECASE,
+)
+_MEET_CODE_RE = re.compile(
+    r"(?:https?://)?meet\.google\.com/([a-z0-9]{3}-[a-z0-9]{4}-[a-z0-9]{3})\b",
+    re.IGNORECASE,
+)
 _WS_RE = re.compile(r"\s+")
 
 
 def normalize_subject(subject: str | None) -> str:
-    """Strip Re:/Fw:/[External]/auto-reply wrappers until the core subject remains."""
+    """Strip Re:/Fw:/[External]/auto-reply/calendar wrappers until the core subject remains."""
     if not subject:
         return ""
     s = subject.strip()
@@ -81,9 +95,35 @@ def normalize_subject(subject: str | None) -> str:
         if nxt != s:
             s = nxt
             continue
+        nxt = _CALENDAR_VERB_RE.sub("", s, count=1)
+        if nxt != s:
+            s = nxt
+            continue
         break
+    # Drop Google Calendar " @ Wed Nov 4, 2026 … (IST) (Invitee)" tail so every
+    # mailbox copy of the same invite normalizes to the event title.
+    s = _CALENDAR_WHEN_RE.sub("", s)
     s = _WS_RE.sub(" ", s.strip().lower()).strip()
     return s
+
+
+def calendar_event_key(*, subject: str | None, body_text: str | None, body_html: str | None = None) -> str | None:
+    """Stable key for a Google Calendar / Meet invite across per-recipient copies.
+
+    Prefer the Meet room code (shared across invitees). Fall back to the normalized
+    event title when the message looks like a calendar notification.
+    """
+    blob = f"{body_text or ''}\n{body_html or ''}"
+    meet = _MEET_CODE_RE.search(blob)
+    if meet:
+        return f"meet:{meet.group(1).lower()}"
+    subj = (subject or "").strip()
+    if not _CALENDAR_VERB_RE.match(subj) and " @ " not in subj:
+        return None
+    title = normalize_subject(subj)
+    if not title or len(title) < 8:
+        return None
+    return f"cal-title:{title}"
 
 
 def is_distinctive_subject(subject: str | None, *, min_len: int | None = None) -> bool:
@@ -224,6 +264,72 @@ def find_subject_thread_object(
         if normalize_subject(sibling.subject) != subj_norm:
             continue
         if sibling.object_id is None:
+            continue
+        obj = db.get(BusinessObject, sibling.object_id)
+        if obj is not None:
+            return obj
+    return None
+
+
+def find_calendar_invite_object(db: Session, raw: RawEmail) -> BusinessObject | None:
+    """Attach personalized Google Calendar copies to the first object for that event.
+
+    Google mails each invitee a unique Message-ID and slightly different body (eid=
+    tokens), so rfc_message_id sightings and body fingerprints do not coalesce them.
+    Match on Meet room / normalized calendar title within a multi-day window.
+    """
+    key = calendar_event_key(
+        subject=raw.subject, body_text=raw.body_text, body_html=raw.body_html
+    )
+    if not key:
+        return None
+    now = raw.received_at or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    # Invites and RSVPs can arrive hours or days apart.
+    start = now - timedelta(days=14)
+    end = now + timedelta(days=2)
+    # Narrow in SQL — a wide window over all mail would miss the sibling among noise.
+    conds = [
+        RawEmail.id != raw.id,
+        RawEmail.object_id.is_not(None),
+        RawEmail.received_at >= start,
+        RawEmail.received_at <= end,
+    ]
+    if key.startswith("meet:"):
+        code = key.split(":", 1)[1]
+        conds.append(RawEmail.body_text.ilike(f"%meet.google.com/{code}%"))
+    else:
+        title = key.split(":", 1)[1] if ":" in key else ""
+        cal_subj = or_(
+            RawEmail.subject.ilike("invitation:%"),
+            RawEmail.subject.ilike("accepted:%"),
+            RawEmail.subject.ilike("declined:%"),
+            RawEmail.subject.ilike("updated:%"),
+            RawEmail.subject.ilike("canceled:%"),
+            RawEmail.subject.ilike("cancelled:%"),
+            RawEmail.subject.ilike("tentative:%"),
+        )
+        conds.append(cal_subj)
+        if title:
+            conds.append(RawEmail.subject.ilike(f"%{title}%"))
+    candidates = list(
+        db.execute(
+            select(RawEmail)
+            .where(*conds)
+            .order_by(RawEmail.received_at.asc().nulls_last())
+            .limit(40)
+        )
+        .scalars()
+        .all()
+    )
+    for sibling in candidates:
+        sibling_key = calendar_event_key(
+            subject=sibling.subject,
+            body_text=sibling.body_text,
+            body_html=sibling.body_html,
+        )
+        if sibling_key != key or sibling.object_id is None:
             continue
         obj = db.get(BusinessObject, sibling.object_id)
         if obj is not None:

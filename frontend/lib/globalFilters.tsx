@@ -13,12 +13,17 @@ import {
 
 const STORAGE_KEY = "wct.globalFilters";
 
+export type DueScope = "all" | "unset" | "set" | "overdue";
+
 export type GlobalFilters = {
   company: string;
   keyword: string;
   fromDate: string;
   toDate: string;
   mailboxes: string[];
+  /** all | unassigned | assignee UUID */
+  owner: string;
+  due: DueScope;
 };
 
 export const EMPTY_FILTERS: GlobalFilters = {
@@ -27,7 +32,22 @@ export const EMPTY_FILTERS: GlobalFilters = {
   fromDate: "",
   toDate: "",
   mailboxes: [],
+  owner: "all",
+  due: "all",
 };
+
+function asOwnerScope(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) return "all";
+  const key = value.trim();
+  if (key === "all" || key === "assigned") return "all";
+  if (key === "unassigned") return "unassigned";
+  // Assignee UUID (accept any non-empty token; API validates).
+  return key;
+}
+
+function asDueScope(value: unknown): DueScope {
+  return value === "unset" || value === "set" || value === "overdue" ? value : "all";
+}
 
 function loadFilters(): GlobalFilters {
   if (typeof window === "undefined") return EMPTY_FILTERS;
@@ -43,6 +63,8 @@ function loadFilters(): GlobalFilters {
       mailboxes: Array.isArray(parsed.mailboxes)
         ? parsed.mailboxes.filter((m): m is string => typeof m === "string")
         : [],
+      owner: asOwnerScope(parsed.owner),
+      due: asDueScope(parsed.due),
     };
   } catch {
     return EMPTY_FILTERS;
@@ -55,7 +77,9 @@ export function filtersActive(f: GlobalFilters): boolean {
       f.keyword.trim() ||
       f.fromDate ||
       f.toDate ||
-      f.mailboxes.length
+      f.mailboxes.length ||
+      f.owner !== "all" ||
+      f.due !== "all"
   );
 }
 
@@ -68,6 +92,8 @@ export function appendFilterParams(params: URLSearchParams, f: GlobalFilters): v
   for (const m of f.mailboxes) {
     if (m) params.append("mailbox", m);
   }
+  if (f.owner !== "all") params.set("owner", f.owner);
+  if (f.due !== "all") params.set("due", f.due);
 }
 
 export function filterQueryKey(f: GlobalFilters): string {
@@ -77,6 +103,8 @@ export function filterQueryKey(f: GlobalFilters): string {
     fromDate: f.fromDate,
     toDate: f.toDate,
     mailboxes: [...f.mailboxes].sort(),
+    owner: f.owner,
+    due: f.due,
   });
 }
 

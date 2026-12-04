@@ -25,6 +25,9 @@ from app.services.object_search import object_text_match
 from app.services.party_company import party_company_for_objects
 
 
+DUE_SCOPES = frozenset({"all", "unset", "set", "overdue"})
+
+
 @dataclass
 class WorkspaceFilters:
     company: str | None = None
@@ -32,6 +35,9 @@ class WorkspaceFilters:
     from_date: date | None = None
     to_date: date | None = None
     mailboxes: list[str] = field(default_factory=list)
+    # Owner: all | unassigned | <assignee uuid>. Due: all | unset | set | overdue.
+    owner: str = "all"
+    due: str = "all"
 
     def active(self) -> bool:
         return bool(
@@ -40,6 +46,8 @@ class WorkspaceFilters:
             or self.from_date
             or self.to_date
             or self.mailboxes
+            or self.owner not in ("", "all")
+            or self.due not in ("", "all")
         )
 
 
@@ -62,6 +70,24 @@ def parse_keyword_dsl(keyword: str | None) -> list[list[str]]:
     return groups
 
 
+def _normalize_due_scope(value: str | None) -> str:
+    key = (value or "all").strip().lower()
+    return key if key in DUE_SCOPES else "all"
+
+
+def _normalize_owner_scope(value: str | None) -> str:
+    """all | unassigned | assignee UUID. Legacy ``assigned`` becomes ``all``."""
+    key = (value or "all").strip().lower()
+    if not key or key in {"all", "assigned"}:
+        return "all"
+    if key == "unassigned":
+        return "unassigned"
+    try:
+        return str(UUID(key))
+    except (TypeError, ValueError):
+        return "all"
+
+
 def parse_workspace_filters(
     *,
     company: str | None = None,
@@ -69,6 +95,8 @@ def parse_workspace_filters(
     from_date: date | None = None,
     to_date: date | None = None,
     mailbox: list[str] | None = None,
+    owner: str | None = None,
+    due: str | None = None,
 ) -> WorkspaceFilters:
     boxes: list[str] = []
     for raw in mailbox or []:
@@ -92,7 +120,57 @@ def parse_workspace_filters(
         from_date=from_date,
         to_date=to_date,
         mailboxes=uniq,
+        owner=_normalize_owner_scope(owner),
+        due=_normalize_due_scope(due),
     )
+
+
+def _owner_predicate_objects(filters: WorkspaceFilters) -> ColumnElement | None:
+    if filters.owner == "unassigned":
+        return BusinessObject.owner_id.is_(None)
+    if filters.owner not in ("", "all"):
+        try:
+            return BusinessObject.owner_id == UUID(filters.owner)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _due_predicate_objects(
+    filters: WorkspaceFilters, *, now: datetime | None = None
+) -> ColumnElement | None:
+    if filters.due == "unset":
+        return BusinessObject.due_at.is_(None)
+    if filters.due == "set":
+        return BusinessObject.due_at.is_not(None)
+    if filters.due == "overdue":
+        stamp = now or datetime.now(timezone.utc)
+        return and_(BusinessObject.due_at.is_not(None), BusinessObject.due_at < stamp)
+    return None
+
+
+def _owner_due_exists_for_raw(
+    filters: WorkspaceFilters, *, now: datetime | None = None
+) -> ColumnElement | None:
+    """Match linked object owner/due; unassigned/unset also keep emails with no object yet."""
+    owner_pred = _owner_predicate_objects(filters)
+    due_pred = _due_predicate_objects(filters, now=now)
+    if owner_pred is None and due_pred is None:
+        return None
+    linked = [BusinessObject.id == RawEmail.object_id]
+    if owner_pred is not None:
+        linked.append(owner_pred)
+    if due_pred is not None:
+        linked.append(due_pred)
+    hit = exists(select(1).where(*linked))
+    allow_unlinked = filters.owner == "unassigned" or filters.due == "unset"
+    # Specific owner UUID / due set|overdue must have a linked object.
+    if allow_unlinked and filters.owner in ("", "all", "unassigned") and filters.due not in (
+        "set",
+        "overdue",
+    ):
+        return or_(RawEmail.object_id.is_(None), hit)
+    return and_(RawEmail.object_id.is_not(None), hit)
 
 
 def _day_start(d: date) -> datetime:
@@ -181,8 +259,10 @@ def _mailbox_exists_for_object(filters: WorkspaceFilters) -> ColumnElement | Non
     )
 
 
-def apply_to_business_object_query(query, filters: WorkspaceFilters):
-    """SQL filters for keyword / date / mailbox. Company applied separately in Python."""
+def apply_to_business_object_query(
+    query, filters: WorkspaceFilters, *, now: datetime | None = None
+):
+    """SQL filters for keyword / date / mailbox / owner / due. Company applied in Python."""
     if not filters.active():
         return query
     kw = _keyword_predicate_objects(filters)
@@ -194,6 +274,12 @@ def apply_to_business_object_query(query, filters: WorkspaceFilters):
     mb_ex = _mailbox_exists_for_object(filters)
     if mb_ex is not None:
         query = query.where(mb_ex)
+    owner_pred = _owner_predicate_objects(filters)
+    if owner_pred is not None:
+        query = query.where(owner_pred)
+    due_pred = _due_predicate_objects(filters, now=now)
+    if due_pred is not None:
+        query = query.where(due_pred)
     return query
 
 
@@ -239,7 +325,9 @@ def _keyword_predicate_raw(filters: WorkspaceFilters) -> ColumnElement | None:
     return or_(*[and_(*[_term_matches_raw(t) for t in group]) for group in groups])
 
 
-def apply_to_raw_email_query(query, filters: WorkspaceFilters):
+def apply_to_raw_email_query(
+    query, filters: WorkspaceFilters, *, now: datetime | None = None
+):
     if not filters.active():
         return query
     kw = _keyword_predicate_raw(filters)
@@ -265,6 +353,9 @@ def apply_to_raw_email_query(query, filters: WorkspaceFilters):
                 )
             )
         )
+    owner_due = _owner_due_exists_for_raw(filters, now=now)
+    if owner_due is not None:
+        query = query.where(owner_due)
     return query
 
 

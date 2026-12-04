@@ -47,6 +47,16 @@ def ensure_litellm() -> Any:
     with _litellm_lock:
         if _litellm_mod is not None:
             return _litellm_mod
+        # LiteLLM fetches model_prices_and_context_window.json from GitHub on
+        # import. Docker egress to raw.githubusercontent.com often times out and
+        # only affects spend estimates — never routing. Default to the bundled
+        # map; set LITELLM_LOCAL_MODEL_COST_MAP=0 to allow the remote fetch.
+        _local_map = os.environ.get("LITELLM_LOCAL_MODEL_COST_MAP", "").strip().lower()
+        if _local_map in {"", "1", "true", "yes", "on"}:
+            os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+        elif _local_map in {"0", "false", "no", "off"}:
+            os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "False"
+
         import litellm
 
         # Force the submodule that has deadlocked on concurrent first-use.
@@ -58,6 +68,11 @@ def ensure_litellm() -> Any:
             pass
         try:
             litellm.set_verbose = False
+        except Exception:
+            pass
+        # Gemini 3.x (and some others) reject params like temperature; drop instead of failing.
+        try:
+            litellm.drop_params = True
         except Exception:
             pass
         logging.getLogger("LiteLLM").setLevel(logging.WARNING)
@@ -293,8 +308,44 @@ class MockAIService:
                     "confidence": 0.9,
                 }
             )
+        follow_due = None
+        follow_m = re.search(
+            r"follow[\s-]?ups?\s+(?:on\s+|by\s+|for\s+)?"
+            r"(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})",
+            text,
+            re.I,
+        )
+        if follow_m:
+            raw_due = follow_m.group(1).strip()
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_due):
+                follow_due = raw_due
+            else:
+                try:
+                    from datetime import datetime as _dt
+
+                    follow_due = _dt.strptime(raw_due, "%d %b %Y").date().isoformat()
+                except ValueError:
+                    try:
+                        from datetime import datetime as _dt
+
+                        follow_due = _dt.strptime(raw_due, "%d %B %Y").date().isoformat()
+                    except ValueError:
+                        follow_due = None
+            if follow_due:
+                field_updates.append(
+                    {"field": "follow_up_at", "value": follow_due, "confidence": 0.9}
+                )
+                field_updates.append(
+                    {
+                        "field": "follow_up_note",
+                        "value": text.strip()[:240],
+                        "confidence": 0.85,
+                    }
+                )
         if "follow up" in lower or "follow-up" in lower:
-            suggested_tasks.append({"title": "Follow up on conversation", "due": None})
+            suggested_tasks.append(
+                {"title": "Follow up on conversation", "due": follow_due}
+            )
         if "automatic loading" in lower:
             suggested_tasks.append({"title": "Prepare automatic-loading concept", "due": None})
         if "quotation" in lower and ("scope" in lower or "update" in lower or "quote" in lower):
@@ -358,7 +409,7 @@ class LiteLLMAIService:
         raw = (cfg.get("fallback_model") or "").strip()
         return raw or None
 
-    def _can_call_model(self, model: str) -> bool:
+    def _can_call_model(self, model: str, *, for_fallback: bool = False) -> bool:
         """True if we have credentials for this LiteLLM model id."""
         m = (model or "").strip().lower()
         if m.startswith("gemini/"):
@@ -367,9 +418,22 @@ class LiteLLMAIService:
                 or os.environ.get("GEMINI_API_KEY")
                 or os.environ.get("GOOGLE_API_KEY")
             )
+        if m.startswith("openrouter/"):
+            return bool(
+                getattr(self.settings, "openrouter_api_key", "")
+                or os.environ.get("OPENROUTER_API_KEY")
+            )
         if m.startswith("groq/"):
+            if for_fallback:
+                fb = list(getattr(self.settings, "groq_api_keys_fallback", []) or [])
+                if fb:
+                    return True
             keys = list(getattr(self.settings, "groq_api_keys", []) or [])
-            return bool(keys or getattr(self.settings, "groq_api_key", "") or os.environ.get("GROQ_API_KEY"))
+            return bool(
+                keys
+                or getattr(self.settings, "groq_api_key", "")
+                or os.environ.get("GROQ_API_KEY")
+            )
         if m.startswith("openai/"):
             return bool(getattr(self.settings, "openai_api_key", "") or os.environ.get("OPENAI_API_KEY"))
         if m.startswith("anthropic/"):
@@ -387,11 +451,105 @@ class LiteLLMAIService:
         return "ratelimit" in name
 
     @staticmethod
+    def _is_openrouter_model(model: str) -> bool:
+        return (model or "").strip().lower().startswith("openrouter/")
+
+    @staticmethod
     def _wants_prompt_cache(model: str, cfg: dict[str, Any]) -> bool:
-        """Explicit Gemini cachedContents — only when enabled and model is gemini/*."""
+        """Whether to attach explicit cache_control / Gemini cachedContents markers.
+
+        - gemini/*: opt-in via prompt_cache (paid CachedContent storage).
+        - openrouter/*: default ON (Anthropic/Gemini breakpoints + sticky session).
+          Set prompt_cache: false to disable. OpenAI/DeepSeek still benefit from
+          OpenRouter automatic caching + session_id even when markers are off.
+        """
+        m = (model or "").strip().lower()
+        if m.startswith("openrouter/"):
+            if "prompt_cache" in cfg:
+                return bool(cfg.get("prompt_cache"))
+            return True
         if not bool(cfg.get("prompt_cache")):
             return False
-        return (model or "").strip().lower().startswith("gemini/")
+        return m.startswith("gemini/")
+
+    @staticmethod
+    def _openrouter_upstream(model: str) -> str:
+        """Strip openrouter/ prefix → upstream id (e.g. openai/gpt-oss-120b)."""
+        m = (model or "").strip()
+        low = m.lower()
+        if low.startswith("openrouter/"):
+            return m.split("/", 1)[1]
+        return m
+
+    @classmethod
+    def _is_openrouter_anthropic(cls, model: str) -> bool:
+        up = cls._openrouter_upstream(model).lower()
+        return up.startswith("anthropic/") or "/claude" in up
+
+    @classmethod
+    def _cache_control_for_model(cls, model: str, prompt_cache_ttl: str) -> dict[str, Any]:
+        """Build a cache_control object for content-block breakpoints.
+
+        Anthropic (via OpenRouter) accepts ttl ``1h``. Qwen/Alibaba and most
+        OpenAI-compatible routes only honour ``{"type": "ephemeral"}`` — a ``1h``
+        ttl can cause some endpoints to ignore the breakpoint entirely.
+        """
+        cc: dict[str, Any] = {"type": "ephemeral"}
+        raw = (prompt_cache_ttl or "").strip()
+        m = (model or "").strip().lower()
+        if m.startswith("openrouter/"):
+            if not cls._is_openrouter_anthropic(model):
+                return cc  # no ttl for Qwen / gpt-oss / Gemini-on-OR
+            if raw in {"1h", "3600s", "3600", "1hr", "60m"}:
+                cc["ttl"] = "1h"
+            elif raw and raw not in {"5m", "300s", "300"}:
+                cc["ttl"] = raw
+            return cc
+        if raw:
+            cc["ttl"] = raw
+        return cc
+
+    # Cheap-first gpt-oss hosts that still honour prompt cache (Near AI / DeepInfra
+    # beat Crusoe on $; Crusoe caches well but cache_read ≈ full input price).
+    # AkashML ignored: sticky landed there with ~0 real cache hits in probes.
+    _OPENROUTER_CACHE_PROVIDER_ORDER = (
+        "Near AI",
+        "DeepInfra",
+        "Venice",
+        "CoreWeave",
+        "DigitalOcean",
+        "Crusoe",
+        "Parasail",
+        "BaseTen",
+        "Nebius",
+    )
+    _OPENROUTER_CACHE_PROVIDER_IGNORE = (
+        "AkashML",
+        "Google",
+        "SambaNova",
+        "Amazon Bedrock",
+        "Together",
+        "Cerebras",
+        "Groq",
+    )
+
+    def _openrouter_provider_prefs(self, model: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Prefer OpenRouter endpoints that actually honour prompt cache reads."""
+        cfg = cfg or {}
+        raw = cfg.get("openrouter_provider")
+        if isinstance(raw, dict) and raw:
+            return dict(raw)
+        global_or = ((self._llm_config or {}).get("openrouter") or {})
+        raw_global = global_or.get("provider")
+        if isinstance(raw_global, dict) and raw_global:
+            return dict(raw_global)
+        # Default: bias toward cache-capable hosts. allow_fallbacks keeps throughput
+        # if the preferred set is saturated.
+        return {
+            "order": list(self._OPENROUTER_CACHE_PROVIDER_ORDER),
+            "ignore": list(self._OPENROUTER_CACHE_PROVIDER_IGNORE),
+            "allow_fallbacks": True,
+        }
 
     @staticmethod
     def _is_cache_storage_exhausted(exc: BaseException) -> bool:
@@ -401,6 +559,32 @@ class LiteLLMAIService:
             or "TotalCachedContentStorage" in text
             or ("cachedContent" in text and "RESOURCE_EXHAUSTED" in text)
         )
+
+    def _openrouter_api_key(self) -> str | None:
+        key = (
+            getattr(self.settings, "openrouter_api_key", "")
+            or os.environ.get("OPENROUTER_API_KEY")
+            or ""
+        ).strip()
+        return key or None
+
+    def _openrouter_extra_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        referer = (
+            getattr(self.settings, "openrouter_http_referer", "")
+            or os.environ.get("OPENROUTER_HTTP_REFERER")
+            or ""
+        ).strip()
+        title = (
+            getattr(self.settings, "openrouter_app_title", "")
+            or os.environ.get("OPENROUTER_APP_TITLE")
+            or ""
+        ).strip()
+        if referer:
+            headers["HTTP-Referer"] = referer
+        if title:
+            headers["X-Title"] = title
+        return headers
 
     def _litellm_completion(
         self,
@@ -412,16 +596,23 @@ class LiteLLMAIService:
         api_key: str | None = None,
         prompt_cache: bool = False,
         prompt_cache_ttl: str = "3600s",
+        task: str | None = None,
+        task_cfg: dict[str, Any] | None = None,
     ) -> tuple[str, str]:
         litellm = ensure_litellm()
+        is_openrouter = self._is_openrouter_model(model)
+        cache_ctrl = (
+            self._cache_control_for_model(model, prompt_cache_ttl) if prompt_cache else None
+        )
 
-        if prompt_cache:
-            # LiteLLM translates Anthropic-style cache_control → Gemini cachedContents.
+        if prompt_cache and cache_ctrl is not None:
+            # Content-block breakpoint (Anthropic / Qwen explicit / Gemini-on-OR).
+            # This is what actually drives cache hits for gpt-oss on Crusoe etc.
             system_content: Any = [
                 {
                     "type": "text",
                     "text": system,
-                    "cache_control": {"type": "ephemeral", "ttl": prompt_cache_ttl},
+                    "cache_control": cache_ctrl,
                 }
             ]
         else:
@@ -433,10 +624,36 @@ class LiteLLMAIService:
                 {"role": "system", "content": system_content},
                 {"role": "user", "content": user},
             ],
-            "temperature": temperature,
+            # Per-call as well as ensure_litellm(): unsupported provider params are ignored.
+            "drop_params": True,
         }
+        # Gemini 3.x Flash rejects `temperature` entirely (UnsupportedParamsError).
+        # Older Gemini / Groq / OpenAI / OpenRouter still accept it.
+        if not (model or "").strip().lower().startswith("gemini/"):
+            complete_kwargs["temperature"] = temperature
         if api_key:
             complete_kwargs["api_key"] = api_key
+        elif is_openrouter:
+            or_key = self._openrouter_api_key()
+            if or_key:
+                complete_kwargs["api_key"] = or_key
+
+        if is_openrouter:
+            headers = self._openrouter_extra_headers()
+            if headers:
+                complete_kwargs["extra_headers"] = headers
+            # session_id groups requests; provider.order biases onto cache-capable hosts.
+            # (Bare sticky without order was pinning us to AkashML with ~0 cache hits.)
+            session = f"wct-{(task or 'llm').strip() or 'llm'}"
+            extra_body: dict[str, Any] = {
+                "session_id": session,
+                "prompt_cache_key": session,
+                "provider": self._openrouter_provider_prefs(model, task_cfg),
+            }
+            # Top-level cache_control is Anthropic automatic-caching only.
+            if prompt_cache and self._is_openrouter_anthropic(model) and cache_ctrl is not None:
+                extra_body["cache_control"] = cache_ctrl
+            complete_kwargs["extra_body"] = extra_body
 
         try:
             response = litellm.completion(**complete_kwargs)
@@ -444,7 +661,7 @@ class LiteLLMAIService:
             # Free/new Gemini projects often have cache storage quota 0 — retry without cache.
             if prompt_cache and self._is_cache_storage_exhausted(exc):
                 logger.warning(
-                    "gemini prompt_cache unavailable (%s); retrying without explicit cache",
+                    "prompt_cache unavailable (%s); retrying without explicit cache",
                     str(exc)[:160],
                 )
                 return self._litellm_completion(
@@ -454,10 +671,118 @@ class LiteLLMAIService:
                     temperature=temperature,
                     api_key=api_key,
                     prompt_cache=False,
+                    task=task,
+                    task_cfg=task_cfg,
                 )
             raise
+        self._log_openrouter_cache_usage(model=model, task=task, response=response)
         content = response.choices[0].message.content or ""
         return content, model
+
+    @staticmethod
+    def _log_openrouter_cache_usage(*, model: str, task: str | None, response: Any) -> None:
+        if not (model or "").lower().startswith("openrouter/"):
+            return
+        try:
+            usage = getattr(response, "usage", None)
+            if usage is None and isinstance(response, dict):
+                usage = response.get("usage")
+            if usage is None:
+                return
+            if hasattr(usage, "model_dump"):
+                usage = usage.model_dump()
+            elif not isinstance(usage, dict):
+                usage = getattr(usage, "__dict__", {}) or {}
+            details = (
+                usage.get("prompt_tokens_details")
+                or usage.get("input_tokens_details")
+                or {}
+            )
+            if hasattr(details, "model_dump"):
+                details = details.model_dump()
+            elif not isinstance(details, dict):
+                details = {}
+            prompt = usage.get("prompt_tokens") or usage.get("input_tokens")
+            cached = details.get("cached_tokens")
+            written = details.get("cache_write_tokens")
+            if cached is None and written is None:
+                return
+            logger.info(
+                "openrouter_cache task=%s model=%s prompt_tokens=%s cached_tokens=%s cache_write_tokens=%s",
+                task or "?",
+                model,
+                prompt,
+                cached,
+                written,
+            )
+        except Exception:
+            logger.debug("openrouter_cache usage parse failed", exc_info=True)
+
+    # Tasks that must not share rate-limit buckets with email classify/extract.
+    _INTERACTIVE_GROQ_TASKS = frozenset({"parse_enrichment", "extract_commitments"})
+
+    def _groq_keys_for_task(self, task: str, cfg: dict[str, Any]) -> list[str]:
+        """Interactive enrichment/UI vs email-ingest Groq key pools."""
+        pool = str(cfg.get("groq_pool") or "").strip().lower()
+        if not pool:
+            pool = "interactive" if task in self._INTERACTIVE_GROQ_TASKS else "ingest"
+        if pool in {"interactive", "enrichment", "ui"}:
+            keys = list(getattr(self.settings, "groq_api_keys_interactive", []) or [])
+            if keys:
+                return keys
+        return list(getattr(self.settings, "groq_api_keys", []) or [])
+
+    def _complete_with_fallback(
+        self,
+        *,
+        task: str,
+        primary: str,
+        fallback: str,
+        system: str,
+        user: str,
+        temperature: float,
+        cache_ttl: str,
+        cfg: dict[str, Any],
+        reason: str,
+    ) -> tuple[str, str]:
+        """Run fallback_model; Groq fallbacks use GROQ_API_KEY_FALLBACK only."""
+        from app.ai.groq_rate_limit import is_groq_model, maybe_wait_for_groq
+
+        logger.info(
+            "llm overflow task=%s primary=%s → fallback=%s (%s)",
+            task,
+            primary,
+            fallback,
+            reason,
+        )
+        api_key = None
+        if is_groq_model(fallback):
+            fb_keys = list(getattr(self.settings, "groq_api_keys_fallback", []) or [])
+            if not fb_keys:
+                raise RuntimeError(
+                    "GROQ_API_KEY_FALLBACK is required when fallback_model is groq/*"
+                )
+            api_key = maybe_wait_for_groq(
+                enabled=bool(self.settings.groq_free),
+                redis_url=self.settings.redis_url,
+                model=fallback,
+                system=system,
+                user=user,
+                llm_config=self._llm_config,
+                api_keys=fb_keys,
+                max_wait_seconds=None,
+            )
+        return self._litellm_completion(
+            model=fallback,
+            system=system,
+            user=user,
+            temperature=temperature,
+            api_key=api_key,
+            prompt_cache=self._wants_prompt_cache(fallback, cfg),
+            prompt_cache_ttl=cache_ttl,
+            task=task,
+            task_cfg=cfg,
+        )
 
     def _complete(self, task: str, system: str, user: str) -> tuple[str, str]:
         from app.ai.groq_rate_limit import RateLimitWaitError, is_groq_model, maybe_wait_for_groq
@@ -476,7 +801,7 @@ class LiteLLMAIService:
         use_overflow = (
             bool(fallback)
             and fallback_on in {"groq_rate_limit", "rate_limit", "any"}
-            and self._can_call_model(fallback)
+            and self._can_call_model(fallback, for_fallback=True)
         )
         fallback_temperature = temperature
         if use_overflow and cfg.get("fallback_temperature") is not None:
@@ -489,6 +814,7 @@ class LiteLLMAIService:
             fallback_temperature = 1.0
 
         _export_api_keys_to_environ(self.settings)
+        groq_keys = self._groq_keys_for_task(task, cfg)
 
         groq_key = None
         try:
@@ -499,25 +825,21 @@ class LiteLLMAIService:
                 system=system,
                 user=user,
                 llm_config=self._llm_config,
-                api_keys=list(getattr(self.settings, "groq_api_keys", []) or []),
+                api_keys=groq_keys,
                 max_wait_seconds=wait_cap if use_overflow and is_groq_model(model) else None,
             )
         except RateLimitWaitError as exc:
             if use_overflow:
-                logger.info(
-                    "llm overflow task=%s primary=%s → fallback=%s (%s)",
-                    task,
-                    model,
-                    fallback,
-                    exc,
-                )
-                return self._litellm_completion(
-                    model=fallback,
+                return self._complete_with_fallback(
+                    task=task,
+                    primary=model,
+                    fallback=fallback,  # type: ignore[arg-type]
                     system=system,
                     user=user,
                     temperature=fallback_temperature,
-                    prompt_cache=self._wants_prompt_cache(fallback, cfg),
-                    prompt_cache_ttl=cache_ttl,
+                    cache_ttl=cache_ttl,
+                    cfg=cfg,
+                    reason=str(exc),
                 )
             # No fallback — Celery retries after TransientLLMError.
             raise RuntimeError(f"rate_limit: {exc}") from exc
@@ -531,22 +853,21 @@ class LiteLLMAIService:
                 api_key=groq_key,
                 prompt_cache=self._wants_prompt_cache(model, cfg),
                 prompt_cache_ttl=cache_ttl,
+                task=task,
+                task_cfg=cfg,
             )
         except Exception as exc:
             if use_overflow and self._is_provider_rate_limit(exc):
-                logger.info(
-                    "llm overflow after provider 429 task=%s primary=%s → fallback=%s",
-                    task,
-                    model,
-                    fallback,
-                )
-                return self._litellm_completion(
-                    model=fallback,
+                return self._complete_with_fallback(
+                    task=task,
+                    primary=model,
+                    fallback=fallback,  # type: ignore[arg-type]
                     system=system,
                     user=user,
                     temperature=fallback_temperature,
-                    prompt_cache=self._wants_prompt_cache(fallback, cfg),
-                    prompt_cache_ttl=cache_ttl,
+                    cache_ttl=cache_ttl,
+                    cfg=cfg,
+                    reason="provider 429",
                 )
             raise
 
@@ -739,6 +1060,7 @@ def _export_api_keys_to_environ(settings: Settings) -> None:
         "ANTHROPIC_API_KEY": settings.anthropic_api_key,
         "GEMINI_API_KEY": settings.gemini_api_key,
         "GOOGLE_API_KEY": settings.gemini_api_key,
+        "OPENROUTER_API_KEY": getattr(settings, "openrouter_api_key", "") or "",
         "GROQ_API_KEY": settings.groq_api_key or (
             settings.groq_api_keys[0] if getattr(settings, "groq_api_keys", None) else ""
         ),
@@ -753,14 +1075,25 @@ def _has_api_keys(settings: Settings) -> bool:
         settings.openai_api_key
         or settings.anthropic_api_key
         or settings.gemini_api_key
+        or getattr(settings, "openrouter_api_key", "")
         or settings.groq_api_key
         or getattr(settings, "groq_api_key1", "")
+        or getattr(settings, "groq_api_key2", "")
+        or getattr(settings, "groq_api_key_fallback", "")
+        or getattr(settings, "groq_api_key_enrichment", "")
+        or bool(getattr(settings, "groq_api_keys", None))
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("ANTHROPIC_API_KEY")
         or os.environ.get("GEMINI_API_KEY")
         or os.environ.get("GOOGLE_API_KEY")
+        or os.environ.get("OPENROUTER_API_KEY")
         or os.environ.get("GROQ_API_KEY")
         or os.environ.get("GROQ_API_KEY1")
+        or os.environ.get("GROQ_API_KEY2")
+        or os.environ.get("GROQ_API_KEY3")
+        or os.environ.get("GROQ_API_KEY_ENRICHMENT")
+        or os.environ.get("GROQ_API_KEY_FALLBACK")
+        or os.environ.get("GROA_API_KEY_FALLBACK")
     )
 
 

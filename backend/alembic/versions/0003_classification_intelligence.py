@@ -3,6 +3,8 @@
 from alembic import op
 import sqlalchemy as sa
 
+from app.migration_idempotent import add_column_if_missing, create_index_if_missing
+
 revision = "0003_classification_intelligence"
 down_revision = "0002_full_schema"
 branch_labels = None
@@ -10,23 +12,30 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("business_object", sa.Column("business_intent", sa.Text(), nullable=True))
-    op.add_column(
+    # 0002 create_all may already have these from current models.
+    add_column_if_missing("business_object", sa.Column("business_intent", sa.Text(), nullable=True))
+    add_column_if_missing(
         "business_object",
         sa.Column("action_required", sa.Boolean(), server_default=sa.text("false"), nullable=False),
     )
-    op.add_column("business_object", sa.Column("urgency", sa.Text(), nullable=True))
-    op.add_column("business_object", sa.Column("classification_deadline", sa.Date(), nullable=True))
-    op.add_column("business_object", sa.Column("customer_or_supplier", sa.Text(), nullable=True))
-    op.add_column("business_object", sa.Column("entity_name", sa.Text(), nullable=True))
-    op.add_column("business_object", sa.Column("classifier_version", sa.Text(), nullable=True))
-    op.add_column(
+    add_column_if_missing("business_object", sa.Column("urgency", sa.Text(), nullable=True))
+    add_column_if_missing(
+        "business_object", sa.Column("classification_deadline", sa.Date(), nullable=True)
+    )
+    add_column_if_missing(
+        "business_object", sa.Column("customer_or_supplier", sa.Text(), nullable=True)
+    )
+    add_column_if_missing("business_object", sa.Column("entity_name", sa.Text(), nullable=True))
+    add_column_if_missing(
+        "business_object", sa.Column("classifier_version", sa.Text(), nullable=True)
+    )
+    add_column_if_missing(
         "business_object",
         sa.Column("classified_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.create_index("idx_bo_business_intent", "business_object", ["business_intent"])
-    op.create_index("idx_bo_urgency", "business_object", ["urgency"])
-    op.create_index("idx_bo_action_required", "business_object", ["action_required"])
+    create_index_if_missing("idx_bo_business_intent", "business_object", ["business_intent"])
+    create_index_if_missing("idx_bo_urgency", "business_object", ["urgency"])
+    create_index_if_missing("idx_bo_action_required", "business_object", ["action_required"])
 
 
 def downgrade() -> None:

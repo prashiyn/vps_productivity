@@ -142,6 +142,8 @@ Examples of potentially useful fields include:
 * waiting_for
 * blocker
 * next_action
+* follow_up_at
+* follow_up_note
 * quotation_status
 * service_status
 * purchase_status
@@ -151,6 +153,11 @@ Examples of potentially useful fields include:
 * meeting_status
 * commercial_status
 * notes
+
+Dated chase / reminder notes ("follow up on 8 Nov 2026") should set:
+* follow_up_at = "YYYY-MM-DD" (resolved calendar date)
+* follow_up_note = short why/what to chase
+and may also add a suggested_task with the same due date.
 
 Use only fields that exist in the Business Object schema or are explicitly supported by the application.
 

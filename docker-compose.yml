@@ -8,7 +8,9 @@ services:
     ports:
       - "5436:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Host bind mounts (gitignored) — not Docker named volumes. Data lives on the
+      # home drive so the wiki/ext disk can be treated as code-only.
+      - /home/prashanth/Documents/production_data/vps_productivity/production_data/postgres:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wct -d wct"]
@@ -18,8 +20,11 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: redis-server --appendonly yes
     ports:
       - "6383:6379"
+    volumes:
+      - /home/prashanth/Documents/production_data/vps_productivity/production_data/redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -27,8 +32,8 @@ services:
       retries: 10
 
   # Local build: quay.io/minio/minio and docker.io/minio/minio no longer pull
-  # publicly (unauthorized / access denied). Existing named volume minio_data
-  # is reused — do NOT run `docker compose down -v` or you will wipe attachments.
+  # publicly (unauthorized / access denied). Attachment blobs live on the host
+  # under production_data/minio — visible without inspecting Docker volumes.
   minio:
     build:
       context: ./docker/minio
@@ -37,13 +42,13 @@ services:
     pull_policy: never
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: miniovps
+      MINIO_ROOT_PASSWORD: miniovps
     ports:
       - "9003:9000"
       - "9004:9001"
     volumes:
-      - minio_data:/data
+      - /home/prashanth/Documents/production_data/vps_productivity/production_data/minio:/data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 10s
@@ -65,7 +70,7 @@ services:
       S3_ENDPOINT_URL: http://minio:9000
       GMAIL_CREDENTIALS_PATH: /app/config/credentials.json
       LLM_CONFIG_PATH: /app/config/llm_config.yml
-      BACKEND_CORS_ORIGINS: http://localhost:3010
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-http://localhost:3010}
       # Host services, reached from the backend container (Linux bridge).
       RAGFLOW_BASE_URL: http://172.17.0.1:9380
       OLLAMA_BASE_URL: http://172.17.0.1:11434
@@ -142,7 +147,8 @@ services:
       dockerfile: Dockerfile
     env_file: .env
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8010
+      # Browser-facing API URL (localhost for Google OAuth).
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8010}
     volumes:
       - ./frontend:/app
       - /app/node_modules
@@ -152,8 +158,6 @@ services:
     depends_on:
       - backend
 
-volumes:
-  # Named volumes — persist across restarts. Never delete with `docker compose down -v`
-  # unless you intentionally want to wipe Postgres / MinIO attachment data.
-  postgres_data:
-  minio_data:
+# Persistent data is bind-mounted under
+# /home/prashanth/Documents/production_data/vps_productivity/production_data/{postgres,minio,redis}.
+# No named volumes — `docker compose down -v` cannot wipe app data.

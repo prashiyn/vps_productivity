@@ -150,6 +150,48 @@ def test_acquire_timeout_raises():
 
 def test_collect_groq_keys_dedupes():
     assert collect_groq_keys("a", "", "b", "a", None) == ["a", "b"]
+
+
+def test_settings_includes_groq_api_key2_and_key3(monkeypatch):
+    for name in list(__import__("os").environ):
+        if name.startswith("GROQ_API_KEY") or name.startswith("GROA_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GROQ_API_KEY", "primary-key")
+    monkeypatch.setenv("GROQ_API_KEY1", "second-key")
+    monkeypatch.setenv("GROQ_API_KEY2", "third-key")
+    monkeypatch.setenv("GROQ_API_KEY3", "fourth-key")
+    from app.core.config import Settings
+
+    keys = Settings(
+        _env_file=None,
+        groq_api_key="primary-key",
+        groq_api_key1="second-key",
+        groq_api_key2="third-key",
+        groq_api_key3="fourth-key",
+    ).groq_api_keys
+    assert keys == ["primary-key", "second-key", "third-key", "fourth-key"]
+
+
+def test_enrichment_key_excluded_from_ingest_pool(monkeypatch):
+    import os
+
+    from app.core.config import Settings
+
+    # Isolate from host/container GROQ_* env so pool math is deterministic.
+    for name in list(os.environ):
+        if name.startswith("GROQ_API_KEY") or name.startswith("GROA_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+
+    s = Settings(
+        _env_file=None,
+        groq_api_key="primary-key",
+        groq_api_key1="second-key",
+        groq_api_key_enrichment="enrich-key",
+        groq_api_key_fallback="fallback-key",
+    )
+    assert s.groq_api_keys == ["primary-key", "second-key"]
+    assert s.groq_api_keys_interactive == ["enrich-key"]
+    assert s.groq_api_keys_fallback == ["fallback-key"]
     assert api_key_slot("secret-a") != api_key_slot("secret-b")
 
 

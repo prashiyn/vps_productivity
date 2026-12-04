@@ -1,82 +1,83 @@
 # Task → model routing for AIService (via LiteLLM).
 # API keys stay in .env — never put secrets here.
-# Supported providers (LiteLLM model id prefix):
-#   groq/...          → GROQ_API_KEY
-#   gemini/...        → GEMINI_API_KEY (or GOOGLE_API_KEY)
-#   anthropic/...     → ANTHROPIC_API_KEY
-#   openai/...        → OPENAI_API_KEY
 #
-# Groq free-tier examples (change anytime):
-#   groq/llama-3.1-8b-instant
-#   groq/llama-3.3-70b-versatile
-#   groq/openai/gpt-oss-120b
-#   groq/meta-llama/llama-4-scout-17b-16e-instruct
+# Active path: OpenRouter (OPENROUTER_API_KEY). Cost ranking (Mar 2026 list
+# prices, steady-state with ~90% system-prompt cache) for WCT token shapes:
+#   openai/gpt-oss-120b  ≪  gemini-2.5-flash-lite  ≪  qwen3.8-flash
+#                        ≪  gpt-oss-20b (agg)      ≪  qwen3.8-27b (high output $)
+# Prefer gpt-oss-120b for all tasks; overflow to gpt-oss-20b (not Qwen).
+#
+# Provider order below is cheapest *working* gpt-oss-120b hosts first
+# (Near AI / DeepInfra), then cheap list-price hosts, then Crusoe.
+# AkashML ignored: sticky landed there with ~0 real cache hits in probes.
+#
+# Prompt caching (all openrouter/* tasks — not classify-only):
+#   AIService defaults prompt_cache ON whenever model is openrouter/*.
+#   Per call: cache_control on the system prompt + session_id=wct-<task>
+#   + openrouter.provider order/ignore. Set prompt_cache: false on a task to opt out.
+#   prompt_cache_ttl only matters for Anthropic/Claude routes (1h). For gpt-oss /
+#   Qwen the code sends {"type":"ephemeral"} and ignores ttl — omit it.
+
+openrouter:
+  provider:
+    order:
+      - Near AI
+      - DeepInfra
+      - Venice
+      - CoreWeave
+      - DigitalOcean
+      - Crusoe
+      - Parasail
+      - BaseTen
+      - Nebius
+    ignore:
+      - AkashML
+      - Google
+      - SambaNova
+      - Amazon Bedrock
+      - Together
+      - Cerebras
+      - Groq
+    allow_fallbacks: true
 
 tasks:
-  # Fast / cheap path for high-volume inbound classification.
-  # Prefer Groq free; when free-tier would block, overflow to Gemini Flash-Lite (paid, cheap).
-  # provider stays litellm until a labelled shadow sample clears 90% (see jev_shadow).
-  # Set provider: jev only after scripts/shadow_jev_classify.py recommends the switch.
-  # shadow_jev: true logs a side-by-side Jev call but the confidence gate still uses this model.
+  # ~7.5k system + email → JSON. Cheapest capable: gpt-oss-120b @ Near AI/DeepInfra.
   classify:
-    model: groq/qwen/qwen3.8-27b
-    provider: litellm
+    model: openrouter/openai/gpt-oss-120b
     shadow_jev: false
     temperature: 0
-    # Overflow when Groq free-tier has no slot within fallback_wait_seconds.
-    # Requires GEMINI_API_KEY in .env. model_ref records which provider ran.
-    # Gemini 3+ needs temperature ~= 1.0 (0.0 can hang / loop per LiteLLM warning).
-    fallback_model: gemini/gemini-3.1-flash-lite
-    fallback_temperature: 1.0
-    fallback_on: groq_rate_limit
-    fallback_wait_seconds: 3
-    # prompt_cache: explicit Gemini cachedContents (paid storage). Off by default —
-    # free/new projects often have TotalCachedContentStorageTokensPerModel*=0.
-    # Gemini 3.x still gets *implicit* prefix caching when system prompt is stable.
-    prompt_cache: false
-    prompt_cache_ttl: "3600s"
-  # Prefer Groq free; overflow to Gemini 3.8 Flash (stronger than classify's Flash-Lite).
+    fallback_model: openrouter/openai/gpt-oss-20b
+    fallback_on: rate_limit
+  # Heavier JSON extract; same model family — Qwen fallback is ~5× cost (output $).
   extract:
-    model: groq/openai/gpt-oss-120b
+    model: openrouter/openai/gpt-oss-120b
     temperature: 0
-    fallback_model: gemini/gemini-3.8-flash
-    fallback_temperature: 1.0
-    fallback_on: groq_rate_limit
-    fallback_wait_seconds: 3
+    fallback_model: openrouter/openai/gpt-oss-20b
+    fallback_on: rate_limit
   summarize:
-    model: groq/openai/gpt-oss-120b
+    model: openrouter/openai/gpt-oss-120b
     temperature: 0
-    fallback_model: gemini/gemini-3.8-flash
-    fallback_temperature: 1.0
-    fallback_on: groq_rate_limit
-    fallback_wait_seconds: 3
+    fallback_model: openrouter/openai/gpt-oss-20b
+    fallback_on: rate_limit
   parse_enrichment:
-    model: groq/openai/gpt-oss-120b
+    model: openrouter/openai/gpt-oss-120b
     temperature: 0
-    fallback_model: gemini/gemini-3.8-flash
-    fallback_temperature: 1.0
-    fallback_on: groq_rate_limit
-    fallback_wait_seconds: 3
+    fallback_model: openrouter/openai/gpt-oss-20b
+    fallback_on: rate_limit
   extract_commitments:
-    model: groq/openai/gpt-oss-120b
+    model: openrouter/openai/gpt-oss-120b
     temperature: 0
+    fallback_model: openrouter/openai/gpt-oss-20b
+    fallback_on: rate_limit
 
-# Jev decision API (classification only). Extract / summarize / enrichment stay on the chat models above.
-# Pin jev-1.13.0 so confidence thresholds do not drift. Not routed through the Groq rate limiter.
+# Jev decision API (classification only).
 jev:
   model: jev-1.13.0
   endpoint: https://jevtypesafeai.com/api/v1/decide
   noul_threshold: 0.7
   max_body_chars: 4000
 
-# Applied only when GROQ_FREE=true in .env.
-# Keys are LiteLLM ids without the "groq/" prefix (match Groq console model ids).
-# Update these numbers if Groq changes free-tier quotas — no code change needed.
-# safety_factor: use slightly under published caps to leave headroom for estimate error.
-# Spacing is max(60/rpm, 60*estimated_tokens/tpm), per API key.
-# GROQ_API_KEY + GROQ_API_KEY1 each get their own buckets (~2× throughput).
-# 30 RPM alone is one call every ~2s. The classifier prompt is ~7k tokens against
-# an 8k TPM cap, so classify is about one request per minute per key.
+# Only applied when a task model is groq/* and GROQ_FREE=true.
 groq_rate_limits:
   safety_factor: 0.9
   max_wait_seconds: 90

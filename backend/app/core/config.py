@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_allowed_domain: str = "example.com"
     google_redirect_uri: str = "http://localhost:8000/api/auth/callback"
+    # Browser URL of the UI after OAuth (use localhost for Google).
+    frontend_public_url: str = ""
 
     gmail_credentials_path: str = "config/credentials.json"
     gmail_mailboxes: str = ""
@@ -53,20 +55,98 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     gemini_api_key: str = ""
+    # OpenRouter (LiteLLM openrouter/... models). Key from https://openrouter.ai/keys
+    openrouter_api_key: str = ""
+    # Optional attribution headers (OpenRouter leaderboard / app identity).
+    openrouter_http_referer: str = "https://vps-wct.local"
+    openrouter_app_title: str = "VPS Work Control Tower"
     groq_api_key: str = ""
-    # Second free-tier Groq key (parallel quota). Optional more via future GROQ_API_KEY2…
+    # Extra free-tier Groq keys for email ingest (classify/extract/summarize).
+    # Multiplexed with GROQ_API_KEY via Redis rate-limit buckets (~N× throughput).
     groq_api_key1: str = ""
+    groq_api_key2: str = ""
+    groq_api_key3: str = ""
+    # Dedicated Groq key for enrichment / interactive UI (not shared with email ingest).
+    groq_api_key_enrichment: str = ""
+    # Dedicated Groq key for overflow when fallback_model is also groq/* (not shared
+    # with ingest/enrichment pools). Prefer GROQ_API_KEY_FALLBACK; GROA_* is a typo alias.
+    groq_api_key_fallback: str = ""
     jev_api_key: str = ""
     # When true, enforce per-model Groq free-tier limits from llm_config.yml
     # (Redis sliding window on RPM/RPD/TPM/TPD before each groq/* completion).
     groq_free: bool = False
 
+    def _reserved_groq_keys(self) -> set[str]:
+        """Keys that must not share the ingest pool (enrichment + fallback)."""
+        import os
+
+        reserved: set[str] = set()
+        for raw in (
+            self.groq_api_key_enrichment,
+            self.groq_api_key_fallback,
+            os.environ.get("GROQ_API_KEY_FALLBACK"),
+            os.environ.get("GROA_API_KEY_FALLBACK"),
+        ):
+            k = (raw or "").strip()
+            if k:
+                reserved.add(k)
+        return reserved
+
+    def _numbered_groq_key_values(self) -> list[str]:
+        """GROQ_API_KEY1, KEY2, KEY3… from settings fields + env, sorted by number."""
+        import os
+        import re
+
+        by_n: dict[int, str] = {}
+        for n, value in (
+            (1, self.groq_api_key1),
+            (2, self.groq_api_key2),
+            (3, self.groq_api_key3),
+        ):
+            raw = (value or "").strip()
+            if raw:
+                by_n[n] = raw
+        for name, value in os.environ.items():
+            m = re.fullmatch(r"GROQ_API_KEY(\d+)", name)
+            if not m:
+                continue
+            raw = (value or "").strip()
+            if raw:
+                by_n[int(m.group(1))] = raw
+        return [by_n[n] for n in sorted(by_n)]
+
     @property
     def groq_api_keys(self) -> list[str]:
-        """All configured Groq keys (primary + GROQ_API_KEY1), deduped."""
+        """Ingest pool: GROQ_API_KEY + KEY1 + KEY2 + KEY3… (excludes enrichment/fallback)."""
         from app.ai.groq_rate_limit import collect_groq_keys
 
-        return collect_groq_keys(self.groq_api_key, self.groq_api_key1)
+        keys = collect_groq_keys(self.groq_api_key, *self._numbered_groq_key_values())
+        reserved = self._reserved_groq_keys()
+        if reserved:
+            keys = [k for k in keys if k not in reserved]
+        return keys
+
+    @property
+    def groq_api_keys_interactive(self) -> list[str]:
+        """Enrichment / UI pool — GROQ_API_KEY_ENRICHMENT only (falls back to ingest)."""
+        from app.ai.groq_rate_limit import collect_groq_keys
+
+        enrich = collect_groq_keys(self.groq_api_key_enrichment)
+        return enrich or list(self.groq_api_keys)
+
+    @property
+    def groq_api_keys_fallback(self) -> list[str]:
+        """Overflow pool when fallback_model is groq/* — GROQ_API_KEY_FALLBACK only."""
+        import os
+
+        from app.ai.groq_rate_limit import collect_groq_keys
+
+        # Prefer canonical name; accept GROA_* typo if present in the environment.
+        return collect_groq_keys(
+            self.groq_api_key_fallback,
+            os.environ.get("GROQ_API_KEY_FALLBACK"),
+            os.environ.get("GROA_API_KEY_FALLBACK"),
+        )
 
     ai_confidence_auto: float = 0.95
     ai_confidence_suggest: float = 0.80
@@ -90,6 +170,16 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.backend_cors_origins.split(",") if o.strip()]
+
+    @property
+    def frontend_url(self) -> str:
+        """Where Google OAuth sends the browser after login."""
+        explicit = (self.frontend_public_url or "").strip().rstrip("/")
+        if explicit:
+            return explicit
+        if self.cors_origins:
+            return self.cors_origins[0].rstrip("/")
+        return "http://localhost:3010"
 
     @property
     def mailbox_list(self) -> list[str]:

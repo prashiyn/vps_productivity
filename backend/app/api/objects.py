@@ -187,6 +187,12 @@ def list_objects(
     from_date: date | None = Query(None, description="Any email on/after this date"),
     to_date: date | None = Query(None, description="Any email on/before this date"),
     mailbox: list[str] | None = Query(None, description="Repeatable mailbox filter"),
+    owner: str | None = Query(
+        None, description="Owner scope: all | unassigned | <assignee uuid>"
+    ),
+    due: str | None = Query(
+        None, description="Due scope: all | unset | set | overdue"
+    ),
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
 ):
@@ -197,6 +203,8 @@ def list_objects(
         from_date=from_date,
         to_date=to_date,
         mailbox=mailbox,
+        owner=owner,
+        due=due,
     )
     query = apply_visibility_filter(select(BusinessObject), user, db)
     now = datetime.now(timezone.utc)
@@ -218,7 +226,7 @@ def list_objects(
         query = query.where(BusinessObject.object_type == ObjectType(object_type))
     if q:
         query = query.where(object_text_match(q))
-    query = apply_to_business_object_query(query, ws)
+    query = apply_to_business_object_query(query, ws, now=now)
     rows = list(db.execute(query).scalars().all())
     rows = filter_objects_by_company(db, rows, ws.company)
     categories = classification_categories_for(db, [r.id for r in rows])

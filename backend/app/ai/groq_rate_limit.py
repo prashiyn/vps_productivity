@@ -4,8 +4,8 @@ Enabled only when Settings.groq_free is true and the LiteLLM model id is
 `groq/...`. Limits come from config/llm_config.yml → groq_rate_limits so ops
 can update quotas without code changes.
 
-Multiple keys (GROQ_API_KEY, GROQ_API_KEY1, …) each get their own Redis
-buckets so two free-tier accounts can run in parallel (~2× throughput).
+Multiple keys (GROQ_API_KEY, GROQ_API_KEY1, GROQ_API_KEY2, …) each get
+their own Redis buckets so free-tier accounts can run in parallel (~N× throughput).
 """
 
 from __future__ import annotations

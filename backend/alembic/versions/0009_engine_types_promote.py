@@ -12,6 +12,8 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from app.migration_idempotent import has_table
+
 
 _NEW_TYPES = (
     "purchase_order",
@@ -38,41 +40,45 @@ def upgrade() -> None:
         for value in _NEW_TYPES:
             op.execute(sa.text(f"ALTER TYPE object_type ADD VALUE IF NOT EXISTS '{value}'"))
 
-    op.create_table(
-        "purchase_order_details",
-        sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("po_numbers", postgresql.JSONB(), server_default=sa.text("'[]'::jsonb")),
-        sa.Column("po_direction", sa.Text()),
-        sa.Column("po_value", sa.Numeric(16, 2)),
-        sa.Column("currency", sa.Text()),
-        sa.Column("delivery_date", sa.Date()),
-        sa.Column("product_or_service", sa.Text()),
-    )
-    op.create_table(
-        "purchase_details",
-        sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("item_or_service", sa.Text()),
-        sa.Column("procurement_stage", sa.Text()),
-        sa.Column("estimated_value", sa.Numeric(16, 2)),
-        sa.Column("currency", sa.Text()),
-    )
-    op.create_table(
-        "finance_accounts_details",
-        sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("document_kind", sa.Text()),
-        sa.Column("document_number", sa.Text()),
-        sa.Column("amount", sa.Numeric(16, 2)),
-        sa.Column("currency", sa.Text()),
-        sa.Column("due_date", sa.Date()),
-        sa.Column("party_role", sa.Text()),
-    )
-    op.create_table(
-        "engineering_details",
-        sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("topic", sa.Text()),
-        sa.Column("project_name", sa.Text()),
-        sa.Column("work_kind", sa.Text()),
-    )
+    if not has_table("purchase_order_details"):
+        op.create_table(
+            "purchase_order_details",
+            sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
+            sa.Column("po_numbers", postgresql.JSONB(), server_default=sa.text("'[]'::jsonb")),
+            sa.Column("po_direction", sa.Text()),
+            sa.Column("po_value", sa.Numeric(16, 2)),
+            sa.Column("currency", sa.Text()),
+            sa.Column("delivery_date", sa.Date()),
+            sa.Column("product_or_service", sa.Text()),
+        )
+    if not has_table("purchase_details"):
+        op.create_table(
+            "purchase_details",
+            sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
+            sa.Column("item_or_service", sa.Text()),
+            sa.Column("procurement_stage", sa.Text()),
+            sa.Column("estimated_value", sa.Numeric(16, 2)),
+            sa.Column("currency", sa.Text()),
+        )
+    if not has_table("finance_accounts_details"):
+        op.create_table(
+            "finance_accounts_details",
+            sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
+            sa.Column("document_kind", sa.Text()),
+            sa.Column("document_number", sa.Text()),
+            sa.Column("amount", sa.Numeric(16, 2)),
+            sa.Column("currency", sa.Text()),
+            sa.Column("due_date", sa.Date()),
+            sa.Column("party_role", sa.Text()),
+        )
+    if not has_table("engineering_details"):
+        op.create_table(
+            "engineering_details",
+            sa.Column("object_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("business_object.id", ondelete="CASCADE"), primary_key=True),
+            sa.Column("topic", sa.Text()),
+            sa.Column("project_name", sa.Text()),
+            sa.Column("work_kind", sa.Text()),
+        )
 
     for category, new_type, details_table in _REMAP:
         op.execute(

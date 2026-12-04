@@ -5,8 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { apiSend } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
 function initial(name?: string, email?: string) {
   const source = (name || email || "?").trim();
   return source.charAt(0).toUpperCase() || "?";
@@ -43,7 +41,7 @@ export function UserMenu() {
   if (!signedIn) {
     return (
       <a
-        href={`${API}/api/auth/login`}
+        href="/signin"
         className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white"
       >
         Sign in

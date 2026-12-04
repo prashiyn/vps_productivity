@@ -235,20 +235,38 @@ def delete_contact(
 # --- Users ---
 
 
+def _user_out(u: AppUser) -> AppUserOut:
+    return AppUserOut(
+        id=u.id,
+        email=u.email,
+        full_name=u.full_name,
+        role=u.role.value if hasattr(u.role, "value") else str(u.role),
+        is_active=u.is_active,
+        has_password=bool(u.password_hash),
+    )
+
+
+def _apply_password(row: AppUser, password: str | None) -> None:
+    if password is None:
+        return
+    raw = password.strip()
+    if not raw:
+        # Empty string clears local password (Google-only again).
+        row.password_hash = None
+        return
+    from app.services.passwords import hash_password
+
+    try:
+        row.password_hash = hash_password(raw)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/users", response_model=list[AppUserOut])
 def list_users(db: Session = Depends(get_db), user: CurrentUser = Depends(_manage)):
     del user
     rows = db.execute(select(AppUser).order_by(AppUser.full_name)).scalars().all()
-    return [
-        AppUserOut(
-            id=u.id,
-            email=u.email,
-            full_name=u.full_name,
-            role=u.role.value,
-            is_active=u.is_active,
-        )
-        for u in rows
-    ]
+    return [_user_out(u) for u in rows]
 
 
 @router.post("/users", response_model=AppUserOut)
@@ -272,16 +290,11 @@ def create_user(
         role=_user_role(body.role),
         is_active=body.is_active,
     )
+    _apply_password(row, body.password)
     db.add(row)
     db.commit()
     db.refresh(row)
-    return AppUserOut(
-        id=row.id,
-        email=row.email,
-        full_name=row.full_name,
-        role=row.role.value,
-        is_active=row.is_active,
-    )
+    return _user_out(row)
 
 
 @router.patch("/users/{user_id}", response_model=AppUserOut)
@@ -307,15 +320,11 @@ def update_user(
     row.full_name = body.full_name.strip()
     row.role = _user_role(body.role)
     row.is_active = body.is_active
+    if "password" in body.model_fields_set:
+        _apply_password(row, body.password)
     db.commit()
     db.refresh(row)
-    return AppUserOut(
-        id=row.id,
-        email=row.email,
-        full_name=row.full_name,
-        role=row.role.value,
-        is_active=row.is_active,
-    )
+    return _user_out(row)
 
 
 # --- Assignees ---

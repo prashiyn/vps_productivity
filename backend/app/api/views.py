@@ -63,6 +63,8 @@ def my_work(
     from_date: date | None = Query(None),
     to_date: date | None = Query(None),
     mailbox: list[str] | None = Query(None),
+    owner: str | None = Query(None),
+    due: str | None = Query(None),
     category: str | None = Query(None),
     db: Session = Depends(get_db),
     user: CurrentUser = Depends(get_current_user),
@@ -79,6 +81,8 @@ def my_work(
         from_date=from_date,
         to_date=to_date,
         mailbox=mailboxes,
+        owner=owner,
+        due=due,
     )
     now = datetime.now(timezone.utc)
 
@@ -94,7 +98,7 @@ def my_work(
         mine,
         BusinessObject.status.notin_([UniversalStatus.completed, UniversalStatus.cancelled]),
     )
-    base = apply_to_business_object_query(base, ws)
+    base = apply_to_business_object_query(base, ws, now=now)
     all_rows = list(db.execute(base).scalars().all())
     all_rows = filter_objects_by_company(db, all_rows, ws.company)
     buckets = bucket_my_work_rows(all_rows, now)
@@ -109,7 +113,7 @@ def my_work(
             BusinessObject.object_type == ObjectType.task,
             BusinessObject.status.notin_([UniversalStatus.completed, UniversalStatus.cancelled]),
         )
-        tq = apply_to_business_object_query(tq, ws)
+        tq = apply_to_business_object_query(tq, ws, now=now)
         task_rows = list(db.execute(tq).scalars().all())
         task_rows = filter_objects_by_company(db, task_rows, ws.company)
         # Prefer open task_status when present
@@ -131,7 +135,7 @@ def my_work(
         BusinessObject.follow_up_at.is_not(None),
         BusinessObject.status.notin_([UniversalStatus.completed, UniversalStatus.cancelled]),
     )
-    fq = apply_to_business_object_query(fq, ws)
+    fq = apply_to_business_object_query(fq, ws, now=now)
     follow_rows = list(db.execute(fq).scalars().all())
     follow_rows = filter_objects_by_company(db, follow_rows, ws.company)
     follow_rows.sort(key=lambda r: (r.follow_up_at is None, r.follow_up_at or now))
@@ -143,7 +147,7 @@ def my_work(
         else mine,
         BusinessObject.status.notin_([UniversalStatus.completed, UniversalStatus.cancelled]),
     )
-    list_q = apply_to_business_object_query(list_q, ws)
+    list_q = apply_to_business_object_query(list_q, ws, now=now)
     list_rows = list(db.execute(list_q).scalars().all())
     list_rows = filter_objects_by_company(db, list_rows, ws.company)
     list_rows.sort(key=lambda r: (r.due_at is None, r.due_at or now, r.code))

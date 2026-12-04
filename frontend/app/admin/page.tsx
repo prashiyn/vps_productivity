@@ -54,6 +54,7 @@ type AppUser = {
   full_name: string;
   role: string;
   is_active: boolean;
+  has_password?: boolean;
 };
 
 type Team = {
@@ -752,6 +753,7 @@ function UsersSection() {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState("member");
+  const [password, setPassword] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editActive, setEditActive] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -763,12 +765,13 @@ function UsersSection() {
 
   const save = useMutation({
     mutationFn: async () => {
-      const body = {
+      const body: Record<string, unknown> = {
         email: email.trim(),
         full_name: fullName.trim(),
         role,
         is_active: editingId ? editActive : true,
       };
+      if (password.trim()) body.password = password.trim();
       if (editingId) return apiSend(`/api/admin/users/${editingId}`, "PATCH", body);
       return apiSend("/api/admin/users", "POST", body);
     },
@@ -776,6 +779,7 @@ function UsersSection() {
       setEmail("");
       setFullName("");
       setRole("member");
+      setPassword("");
       setEditingId(null);
       setError(null);
       qc.invalidateQueries({ queryKey: ["admin-users"] });
@@ -789,14 +793,16 @@ function UsersSection() {
     setFullName(u.full_name);
     setRole(u.role);
     setEditActive(u.is_active);
+    setPassword("");
   }
 
   return (
     <section id="users" className="rounded-lg border bg-white p-4">
       <h2 className="font-semibold">Users (login)</h2>
       <p className="mt-1 text-sm text-slate-600">
-        Source of truth for roles (Option C). Assignable owners show a read-only login chip —
-        edit role here. Roles: admin, manager, member.
+        Source of truth for roles (Option C). Set a password for email/password sign-in
+        (alternative to Google). Leave password blank when editing to keep the current one.
+        Roles: admin, manager, member.
       </p>
       <form
         className="mt-3 flex flex-wrap items-end gap-2"
@@ -820,6 +826,17 @@ function UsersSection() {
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        <label className="text-sm">
+          Password {editingId ? "(optional)" : ""}
+          <input
+            className="mt-1 block rounded border px-2 py-1"
+            type="password"
+            autoComplete="new-password"
+            placeholder={editingId ? "Leave blank to keep" : "Min 8 characters"}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
           />
         </label>
         <label className="text-sm">
@@ -857,7 +874,10 @@ function UsersSection() {
           <button
             type="button"
             className="rounded border px-3 py-1.5 text-sm"
-            onClick={() => setEditingId(null)}
+            onClick={() => {
+              setEditingId(null);
+              setPassword("");
+            }}
           >
             Cancel
           </button>
@@ -871,6 +891,11 @@ function UsersSection() {
               <span className="font-medium">{u.full_name}</span>{" "}
               <span className="text-slate-500">{u.email}</span>{" "}
               <span className="rounded bg-slate-100 px-1.5 text-xs">{u.role}</span>
+              {u.has_password && (
+                <span className="ml-2 rounded bg-emerald-100 px-1.5 text-xs text-emerald-900">
+                  password
+                </span>
+              )}
               {!u.is_active && (
                 <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs text-amber-800">
                   inactive

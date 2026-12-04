@@ -30,6 +30,14 @@ def test_member_patch_next_action_ok():
     assert_member_patch_allowed(_user(UserRole.member), {"next_action"})
 
 
+def test_member_patch_estimated_value_ok():
+    assert_member_patch_allowed(_user(UserRole.member), {"next_action", "estimated_value"})
+
+
+def test_member_patch_owner_ok():
+    assert_member_patch_allowed(_user(UserRole.member), {"owner_id"})
+
+
 def test_member_patch_due_forbidden():
     with pytest.raises(HTTPException) as exc:
         assert_member_patch_allowed(_user(UserRole.member), {"due_at"})
@@ -55,6 +63,21 @@ def test_filter_member_enrichment_fields():
     ]
     out = filter_member_enrichment_fields(raw, role=UserRole.member)
     assert {f["field"] for f in out} == {"next_action", "due_at"}
+
+
+def test_filter_member_enrichment_allows_follow_up_and_value():
+    raw = [
+        {"field": "follow_up_at", "value": "2026-11-08"},
+        {"field": "follow_up_note", "value": "Chase quote"},
+        {"field": "estimated_value", "value": 250000},
+        {"field": "status", "value": "completed"},
+    ]
+    out = filter_member_enrichment_fields(raw, role=UserRole.member)
+    assert {f["field"] for f in out} == {
+        "follow_up_at",
+        "follow_up_note",
+        "estimated_value",
+    }
 
 
 def test_due_enrichment_requires_next_action():

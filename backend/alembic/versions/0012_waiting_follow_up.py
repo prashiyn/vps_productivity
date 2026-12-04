@@ -7,36 +7,51 @@ depends_on = None
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 from sqlalchemy.dialects import postgresql
+
+from app.migration_idempotent import (
+    add_column_if_missing,
+    create_index_if_missing,
+    has_column,
+)
 
 
 def upgrade() -> None:
-    op.add_column(
+    add_column_if_missing(
         "business_object",
         sa.Column("waiting_since", sa.DateTime(timezone=True), nullable=True),
     )
-    op.add_column(
+    add_column_if_missing(
         "business_object",
         sa.Column("follow_up_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.add_column(
+    add_column_if_missing(
         "business_object",
         sa.Column("follow_up_note", sa.Text(), nullable=True),
     )
-    op.add_column(
+    add_column_if_missing(
         "business_object",
         sa.Column("follow_up_owner_id", postgresql.UUID(as_uuid=True), nullable=True),
     )
-    op.create_foreign_key(
-        "fk_business_object_follow_up_owner",
-        "business_object",
-        "app_user",
-        ["follow_up_owner_id"],
-        ["id"],
-        ondelete="SET NULL",
+    fks = {fk["name"] for fk in inspect(op.get_bind()).get_foreign_keys("business_object")}
+    if "fk_business_object_follow_up_owner" not in fks and has_column(
+        "business_object", "follow_up_owner_id"
+    ):
+        op.create_foreign_key(
+            "fk_business_object_follow_up_owner",
+            "business_object",
+            "app_user",
+            ["follow_up_owner_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
+    create_index_if_missing(
+        "ix_business_object_waiting_since", "business_object", ["waiting_since"]
     )
-    op.create_index("ix_business_object_waiting_since", "business_object", ["waiting_since"])
-    op.create_index("ix_business_object_follow_up_at", "business_object", ["follow_up_at"])
+    create_index_if_missing(
+        "ix_business_object_follow_up_at", "business_object", ["follow_up_at"]
+    )
     op.execute(
         """
         UPDATE business_object

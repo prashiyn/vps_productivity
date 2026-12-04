@@ -9,8 +9,12 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from app.migration_idempotent import has_table
+
 
 def upgrade() -> None:
+    if has_table("app_setting"):
+        return
     op.create_table(
         "app_setting",
         sa.Column("key", sa.Text(), primary_key=True),

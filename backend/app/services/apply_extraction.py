@@ -858,6 +858,13 @@ def _find_thread_object(db: Session, raw: RawEmail) -> BusinessObject | None:
         if sibling and sibling.object_id:
             return db.get(BusinessObject, sibling.object_id)
 
+    # Google Calendar: each invitee gets a unique Message-ID + personalized body.
+    from app.services.conversation_dedupe import find_calendar_invite_object
+
+    calendar_hit = find_calendar_invite_object(db, raw)
+    if calendar_hit is not None:
+        return calendar_hit
+
     # Soft create-gate: near-duplicate (from + subject + body fingerprint).
     near = find_near_duplicate_object(db, raw)
     if near is not None:
